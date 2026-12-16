@@ -3,122 +3,217 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rewards Control Panel – Microsoft Rewards Agent</title>
-  <meta name="description" content="Local control panel to manage Microsoft Rewards accounts, start runs, and watch live progress." />
+  <title>MC-REWARDS // OPS CONSOLE</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
-
-  <header class="topbar glass">
-    <div class="brand">
-      <div class="logo">R</div>
-      <div>
-        <h1>Rewards Control Panel</h1>
-        <p class="sub">PH-optimized Microsoft Rewards agent</p>
-      </div>
+  <!-- Top Command Bar -->
+  <header class="cmd-bar">
+    <div class="cmd-brand">
+      <svg class="brand-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <rect x="2" y="2" width="16" height="16" rx="2" />
+        <path d="M5.5 7.5L8.5 10L5.5 12.5" stroke-linecap="square" />
+        <line x1="10.5" y1="12.5" x2="14.5" y2="12.5" stroke-linecap="square" />
+      </svg>
+      <span class="brand-title">MC-REWARDS</span>
+      <span class="brand-sep">//</span>
+      <span class="brand-sub">PH OPS CONSOLE</span>
     </div>
-    <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-text">Idle</span></div>
-    <div class="top-actions">
-      <button class="btn ghost" id="btn-settings" title="Settings">⚙ Settings</button>
+
+    <div class="cmd-status" id="status-pill">
+      <span class="led"></span>
+      <span id="status-text">SYS: IDLE</span>
+      <span class="status-meta" id="status-meta"></span>
+    </div>
+
+    <div class="cmd-right">
+      <span class="clock" id="clock">--:--:-- PHT</span>
+      <button class="btn ghost sm" id="btn-settings" type="button">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke-linecap="round" />
+        </svg>
+        CONFIG
+      </button>
     </div>
   </header>
 
-  <main class="layout">
-    <section class="col-main">
-      <!-- Summary -->
-      <div class="stats">
-        <div class="stat glass"><span class="stat-label">Accounts</span><span class="stat-value" id="stat-accounts">0</span></div>
-        <div class="stat glass"><span class="stat-label">Total points</span><span class="stat-value" id="stat-points">0</span></div>
-        <div class="stat glass"><span class="stat-label">Earned today</span><span class="stat-value" id="stat-today">0</span></div>
-        <div class="stat glass"><span class="stat-label">Daily caps done</span><span class="stat-value" id="stat-done">0/0</span></div>
+  <!-- KPI Telemetry Strip -->
+  <section class="kpi-strip" aria-label="Account Telemetry">
+    <div class="kpi-cell">
+      <span class="kpi-label">ACCOUNTS ACTIVE</span>
+      <span class="kpi-value" id="stat-accounts">0</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-label">TOTAL BALANCE</span>
+      <span class="kpi-value" id="stat-points">0 <small>PTS</small></span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-label">EARNED TODAY</span>
+      <span class="kpi-value accent-green" id="stat-today">+0 <small>PTS</small></span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-label">DAILY CAPS MET</span>
+      <span class="kpi-value" id="stat-done">0 / 0</span>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Operations Column -->
+    <section class="pane-ops">
+      <!-- Execution Deck -->
+      <div class="panel exec-deck">
+        <div class="panel-header">
+          <span class="panel-title">EXECUTION DECK</span>
+          <span class="panel-hint">SEQUENTIAL PROFILE LOCK</span>
+        </div>
+        <div class="exec-body">
+          <div class="field-inline">
+            <label for="target-select" class="micro-lbl">TARGET</label>
+            <select id="target-select"><option value="">ALL ENABLED</option></select>
+          </div>
+
+          <label class="switch-wrap" title="Show visible browser window during run">
+            <input type="checkbox" id="headed-check" />
+            <span class="switch-track"></span>
+            <span class="micro-lbl">HEADED</span>
+          </label>
+
+          <div class="exec-actions">
+            <button class="btn primary" id="btn-run" type="button">
+              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2L12.5 8L4.5 12.8V3.2Z" /></svg>
+              RUN ONCE
+            </button>
+            <button class="btn amber" id="btn-daemon" type="button">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M13 8a5 5 0 1 1-1.4-3.5" stroke-linecap="round" />
+                <path d="M13 3.5V6.5H10" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              START DAEMON
+            </button>
+            <button class="btn danger" id="btn-stop" type="button" disabled>
+              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" /></svg>
+              ABORT
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- Controls -->
-      <div class="controls glass">
-        <div class="control-group">
-          <label for="target-select" class="lbl">Target</label>
-          <select id="target-select"><option value="">All enabled accounts</option></select>
+      <!-- Interactive Sign-In Banner -->
+      <div id="login-banner" class="panel auth-banner hidden">
+        <div class="auth-info">
+          <div class="auth-title">
+            <span class="led warn"></span>
+            AUTH SESSION OPEN — <span id="login-name"></span>
+          </div>
+          <p>Complete sign-in in the browser window (select <strong>Yes</strong> on "Stay signed in?"), wait for the Rewards dashboard, then confirm below.</p>
         </div>
-        <label class="check"><input type="checkbox" id="headed-check" /> Show browser</label>
-        <div class="control-buttons">
-          <button class="btn primary" id="btn-run">▶ Run once</button>
-          <button class="btn accent" id="btn-daemon">⟳ Start daemon</button>
-          <button class="btn danger" id="btn-stop" disabled>■ Stop</button>
-        </div>
-      </div>
-
-      <!-- Accounts -->
-      <div class="section-head">
-        <h2>Accounts</h2>
-        <form id="add-form" class="add-form">
-          <input id="add-name" type="text" placeholder="New account name (e.g. acc2)" maxlength="40" autocomplete="off" />
-          <button class="btn primary" type="submit" id="btn-add">＋ Add</button>
-        </form>
-      </div>
-
-      <div id="login-banner" class="login-banner glass hidden">
-        <div>
-          <strong>Signing in to <span id="login-name"></span></strong>
-          <p>Complete sign-in in the browser window (click <em>Yes</em> on “Stay signed in?”), wait for the Rewards dashboard, then click the button.</p>
-        </div>
-        <div class="banner-actions">
-          <button class="btn success" id="btn-login-done">✓ I'm signed in</button>
-          <button class="btn ghost" id="btn-login-cancel">Cancel</button>
+        <div class="auth-actions">
+          <button class="btn success" id="btn-login-done" type="button">CONFIRM SIGNED IN</button>
+          <button class="btn ghost" id="btn-login-cancel" type="button">CANCEL</button>
         </div>
       </div>
 
-      <div id="accounts" class="accounts"></div>
-      <div id="empty" class="empty glass hidden">No accounts yet. Add one above, then click <b>Sign in</b>.</div>
+      <!-- Account Roster Panel -->
+      <div class="panel roster-panel">
+        <div class="panel-header roster-head">
+          <span class="panel-title">ACCOUNT ROSTER</span>
+          <form id="add-form" class="add-form">
+            <input id="add-name" type="text" placeholder="profile_id (e.g. acc2)" maxlength="40" autocomplete="off" />
+            <button class="btn primary sm" type="submit" id="btn-add">+ ADD PROFILE</button>
+          </form>
+        </div>
+        <div id="accounts" class="roster-grid"></div>
+        <div id="empty" class="empty-state hidden">
+          NO PROFILES REGISTERED — ADD A PROFILE ID ABOVE AND AUTHENTICATE
+        </div>
+      </div>
     </section>
 
-    <!-- Logs -->
-    <section class="col-logs glass">
-      <div class="logs-head">
-        <h2>Live logs</h2>
-        <div class="logs-tools">
-          <select id="log-filter"><option value="">All</option></select>
-          <label class="check small"><input type="checkbox" id="autoscroll" checked /> Auto-scroll</label>
-          <button class="btn ghost small" id="btn-clear">Clear</button>
+    <!-- Right Live Telemetry Console -->
+    <section class="pane-console panel">
+      <div class="panel-header console-head">
+        <div class="console-title-group">
+          <span class="panel-title">TELEMETRY STREAM</span>
+          <span class="line-count" id="log-count">0 LINES</span>
+        </div>
+        <div class="console-tools">
+          <div class="lvl-pills" id="lvl-pills" role="group" aria-label="Log level filter">
+            <button type="button" class="pill active" data-lvl="">ALL</button>
+            <button type="button" class="pill" data-lvl="warn">WARN</button>
+            <button type="button" class="pill" data-lvl="error">ERR</button>
+          </div>
+          <select id="log-filter" aria-label="Filter logs by account"><option value="">ALL PROFILES</option></select>
+          <label class="switch-wrap sm" title="Auto-scroll to latest log line">
+            <input type="checkbox" id="autoscroll" checked />
+            <span class="switch-track"></span>
+            <span class="micro-lbl">TAIL</span>
+          </label>
+          <button class="btn ghost sm" id="btn-clear" type="button">CLR</button>
         </div>
       </div>
-      <div id="logs" class="logs" role="log" aria-live="polite"></div>
+      <div id="logs" class="terminal" role="log" aria-live="polite"></div>
     </section>
   </main>
 
-  <!-- Settings modal -->
+  <!-- Configuration Modal -->
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="modal-card glass">
-      <div class="modal-head">
-        <h2 id="settings-title">Settings</h2>
-        <button class="icon-btn" id="btn-close-settings" aria-label="Close">✕</button>
+    <div class="modal-card panel">
+      <div class="panel-header modal-head">
+        <span class="panel-title" id="settings-title">SYSTEM CONFIGURATION // config.json</span>
+        <button class="icon-btn" id="btn-close-settings" type="button" aria-label="Close">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" /></svg>
+        </button>
       </div>
-      <form id="settings-form" class="settings-grid">
-        <label class="check full"><input type="checkbox" name="headless" /> Run hidden (headless)</label>
-        <label>Default goal name<input name="goal_name" type="text" /></label>
-        <label>Default goal points<input name="goal_points" type="number" min="1" /></label>
-        <label>Desktop searches / cycle<input name="batch_size_desktop" type="number" min="0" /></label>
-        <label>Mobile searches / cycle<input name="batch_size_mobile" type="number" min="0" /></label>
-        <label>Cooldown (min)<input name="cooldown_minutes" type="number" step="0.5" min="1" /></label>
-        <label>Cooldown jitter (± min)<input name="cooldown_jitter_minutes" type="number" step="0.5" min="0" /></label>
-        <label>Delay between accounts min (s)<input name="account_delay_min_sec" type="number" min="0" /></label>
-        <label>Delay between accounts max (s)<input name="account_delay_max_sec" type="number" min="0" /></label>
-        <label>Search delay min (s)<input name="min_delay_sec" type="number" step="0.5" min="0" /></label>
-        <label>Search delay max (s)<input name="max_delay_sec" type="number" step="0.5" min="0" /></label>
-        <label>Organic click chance (0–1)<input name="organic_click_chance" type="number" step="0.05" min="0" max="1" /></label>
-        <label class="full">LLM API key (optional, Gemini or OpenAI)<input name="llm_api_key" type="password" autocomplete="off" /></label>
-        <div class="modal-actions full">
-          <button type="button" class="btn ghost" id="btn-cancel-settings">Cancel</button>
-          <button type="submit" class="btn primary" id="btn-save-settings">Save settings</button>
+      <form id="settings-form" class="settings-body">
+        <div class="cfg-section">
+          <div class="cfg-heading">EXECUTION</div>
+          <div class="cfg-grid">
+            <label class="switch-wrap full">
+              <input type="checkbox" name="headless" />
+              <span class="switch-track"></span>
+              <span class="micro-lbl">RUN HEADLESS (BACKGROUND NO-WINDOW)</span>
+            </label>
+            <label><span>DESKTOP SEARCHES / CYCLE</span><input name="batch_size_desktop" type="number" min="0" /></label>
+            <label><span>MOBILE SEARCHES / CYCLE</span><input name="batch_size_mobile" type="number" min="0" /></label>
+            <label><span>ORGANIC CLICK PROBABILITY (0-1)</span><input name="organic_click_chance" type="number" step="0.05" min="0" max="1" /></label>
+          </div>
+        </div>
+
+        <div class="cfg-section">
+          <div class="cfg-heading">TIMING &amp; COOLDOWNS</div>
+          <div class="cfg-grid">
+            <label><span>DAEMON COOLDOWN (MIN)</span><input name="cooldown_minutes" type="number" step="0.5" min="1" /></label>
+            <label><span>COOLDOWN JITTER (+/- MIN)</span><input name="cooldown_jitter_minutes" type="number" step="0.5" min="0" /></label>
+            <label><span>SEARCH DELAY MIN (SEC)</span><input name="min_delay_sec" type="number" step="0.5" min="0" /></label>
+            <label><span>SEARCH DELAY MAX (SEC)</span><input name="max_delay_sec" type="number" step="0.5" min="0" /></label>
+            <label><span>ACCOUNT STAGGER MIN (SEC)</span><input name="account_delay_min_sec" type="number" min="0" /></label>
+            <label><span>ACCOUNT STAGGER MAX (SEC)</span><input name="account_delay_max_sec" type="number" min="0" /></label>
+          </div>
+        </div>
+
+        <div class="cfg-section">
+          <div class="cfg-heading">DEFAULT GOAL &amp; QUIZ HELPER</div>
+          <div class="cfg-grid">
+            <label><span>DEFAULT GOAL NAME</span><input name="goal_name" type="text" /></label>
+            <label><span>DEFAULT GOAL POINTS</span><input name="goal_points" type="number" min="1" /></label>
+            <label class="full"><span>LLM API KEY (OPTIONAL — GEMINI OR OPENAI)</span><input name="llm_api_key" type="password" autocomplete="off" /></label>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="btn-cancel-settings">CANCEL</button>
+          <button type="submit" class="btn primary" id="btn-save-settings">WRITE CONFIG</button>
         </div>
       </form>
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

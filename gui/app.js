@@ -3,6 +3,8 @@
 const $ = (sel) => document.querySelector(sel);
 let state = { accounts: [], settings: {}, job: {}, login: {} };
 let toastTimer = null;
+let logCounter = 0;
+let levelFilter = "";
 
 // ---------------------------------------------------------------- helpers
 async function api(path, body) {
@@ -35,36 +37,67 @@ async function act(fn, okMsg) {
 }
 
 const fmt = (n) => (Number(n) || 0).toLocaleString("en-US");
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fmtElapsed(startedAt) {
+  if (!startedAt) return "";
+  const secs = Math.max(0, Math.floor(Date.now() / 1000 - startedAt));
+  const h = String(Math.floor(secs / 3600)).padStart(2, "0");
+  const m = String(Math.floor((secs % 3600) / 60)).padStart(2, "0");
+  const s = String(secs % 60).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
+function updateClock() {
+  const now = new Date();
+  const str = now.toLocaleTimeString("en-GB", { timeZone: "Asia/Manila", hour12: false });
+  $("#clock").textContent = `${str} PHT`;
+
+  if (state.job && state.job.running && state.job.started_at) {
+    const pid = state.job.pid ? `PID ${state.job.pid} · ` : "";
+    $("#status-meta").textContent = `[${pid}${fmtElapsed(state.job.started_at)}]`;
+  } else {
+    $("#status-meta").textContent = "";
+  }
+}
 
 // ---------------------------------------------------------------- render
 function render() {
   const { accounts, job, login } = state;
   const busy = job.running || login.running;
 
-  // status pill
+  // status strip
   const pill = $("#status-pill");
-  pill.className = "status-pill" + (job.running ? " running" : login.running ? " login" : "");
-  $("#status-text").textContent = job.running
-    ? `${job.mode === "daemon" ? "Daemon" : "Running"} · ${job.account || "all accounts"}`
-    : login.running ? `Signing in · ${login.account}` : "Idle";
+  pill.className = "cmd-status" + (job.running ? " running" : login.running ? " login" : "");
+  if (job.running) {
+    const mode = job.mode === "daemon" ? "DAEMON" : "RUN";
+    const tgt = (job.account || "ALL").toUpperCase();
+    $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
+  } else if (login.running) {
+    $("#status-text").textContent = `SYS: AUTH // ${(login.account || "").toUpperCase()}`;
+  } else {
+    $("#status-text").textContent = "SYS: IDLE";
+  }
+  updateClock();
 
   // controls
   $("#btn-run").disabled = busy;
   $("#btn-daemon").disabled = busy;
   $("#btn-stop").disabled = !job.running;
 
-  // target + filter selects (preserve selection)
-  syncSelect($("#target-select"), accounts.map((a) => a.name), "All enabled accounts");
-  syncSelect($("#log-filter"), accounts.map((a) => a.name), "All");
+  // selects
+  syncSelect($("#target-select"), accounts.map((a) => a.name), "ALL ENABLED");
+  syncSelect($("#log-filter"), accounts.map((a) => a.name), "ALL PROFILES");
 
   // login banner
   $("#login-banner").classList.toggle("hidden", !login.running);
-  $("#login-name").textContent = login.account || "";
+  $("#login-name").textContent = (login.account || "").toUpperCase();
 
-  // stats
-  let total = 0, today = 0, done = 0;
+  // KPIs
+  let total = 0, today = 0, done = 0, enabledCount = 0;
   accounts.forEach((a) => {
+    if (a.enabled) enabledCount++;
     const s = a.status && a.status.status;
     if (s) {
       total += s.total_points || 0;
@@ -72,12 +105,12 @@ function render() {
       if (s.total_search_max > 0 && s.remaining_search_points <= 0) done++;
     }
   });
-  $("#stat-accounts").textContent = accounts.length;
-  $("#stat-points").textContent = fmt(total);
-  $("#stat-today").textContent = fmt(today);
-  $("#stat-done").textContent = `${done}/${accounts.length}`;
+  $("#stat-accounts").textContent = `${enabledCount} / ${accounts.length}`;
+  $("#stat-points").innerHTML = `${fmt(total)} <small>PTS</small>`;
+  $("#stat-today").innerHTML = `+${fmt(today)} <small>PTS</small>`;
+  $("#stat-done").textContent = `${done} / ${accounts.length}`;
 
-  // cards
+  // roster cards
   $("#empty").classList.toggle("hidden", accounts.length > 0);
   $("#accounts").innerHTML = accounts.map((a) => cardHtml(a, busy)).join("");
 }
@@ -87,7 +120,9 @@ function syncSelect(sel, names, allLabel) {
   const wanted = ["", ...names];
   const existing = Array.from(sel.options).map((o) => o.value);
   if (wanted.join("|") !== existing.join("|")) {
-    sel.innerHTML = `<option value="">${allLabel}</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    sel.innerHTML =
+      `<option value="">${allLabel}</option>` +
+      names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
     sel.value = names.includes(current) ? current : "";
   }
 }
@@ -97,48 +132,69 @@ function cardHtml(a, busy) {
   const s = st && st.status;
   const name = esc(a.name);
 
-  let authBadge;
-  if (st && st.authenticated === false) authBadge = `<span class="badge bad">Signed out</span>`;
-  else if (s) authBadge = `<span class="badge ok">Signed in</span>`;
-  else if (a.has_profile) authBadge = `<span class="badge warn">Not checked yet</span>`;
-  else authBadge = `<span class="badge bad">Needs sign-in</span>`;
+  let ledClass = "bad";
+  let authTag = `<span class="tag bad">NO AUTH</span>`;
+  if (st && st.authenticated === false) {
+    ledClass = "bad";
+    authTag = `<span class="tag bad">SIGNED OUT</span>`;
+  } else if (s) {
+    ledClass = "ok";
+    authTag = `<span class="tag ok">ONLINE</span>`;
+  } else if (a.has_profile) {
+    ledClass = "warn";
+    authTag = `<span class="tag warn">STANDBY</span>`;
+  }
 
   const tier = s ? s.tier : null;
-  const tierBadge = tier ? `<span class="badge tier-${tier.toLowerCase()}">${esc(tier)}</span>` : "";
-  const enabledBadge = a.enabled ? "" : `<span class="badge">Disabled</span>`;
+  const tierTag = tier ? `<span class="tag tier-${tier.toLowerCase()}">${esc(tier)}</span>` : "";
+  const disTag = a.enabled ? "" : `<span class="tag">MUTED</span>`;
 
   const totalPts = s ? s.total_points : 0;
   const goal = a.goal_points || 1;
   const pct = Math.min(100, (totalPts / goal) * 100);
-  const searchTxt = s ? `${s.total_search_earned}/${s.total_search_max}` : "—";
-  const eta = st && st.goal_reached ? "Goal reached 🎉" : st && st.estimated_days_left ? `~${st.estimated_days_left} days left` : "";
+  const searchTxt = s ? `${s.total_search_earned}/${s.total_search_max}` : "--/--";
+  const eta = st && st.goal_reached
+    ? "GOAL REACHED"
+    : st && st.estimated_days_left
+      ? `ETA ~${st.estimated_days_left}D`
+      : "ETA --";
   const isLoggingIn = state.login.running && state.login.account === a.name;
+  const isRunningThis = state.job.running && (state.job.account === a.name || (!state.job.account && a.enabled));
 
   return `
-  <article class="card glass ${a.enabled ? "" : "disabled"}" data-name="${name}">
-    <div class="card-head">
-      <div class="avatar">${esc(a.name.charAt(0).toUpperCase())}</div>
-      <div class="card-title">
-        <h3 title="${name}">${name}</h3>
-        <div class="badges">${authBadge}${tierBadge}${enabledBadge}</div>
+  <article class="acct-card ${a.enabled ? "" : "disabled"} ${isRunningThis ? "active-run" : ""}" data-name="${name}">
+    <div class="acct-top">
+      <div class="acct-id">
+        <span class="led ${ledClass}"></span>
+        <span class="acct-name" title="${name}">${name}</span>
+      </div>
+      <div class="tag-row">${authTag}${tierTag}${disTag}</div>
+    </div>
+
+    <div class="telem-row">
+      <div class="telem-cell"><span>BALANCE</span><b>${s ? fmt(totalPts) : "--"}</b></div>
+      <div class="telem-cell"><span>TODAY</span><b>${s ? "+" + fmt(s.points_earned_today) : "--"}</b></div>
+      <div class="telem-cell"><span>SEARCHES</span><b>${searchTxt}</b></div>
+    </div>
+
+    <div class="goal-block">
+      <div class="goal-meta">
+        <span class="goal-title" title="${esc(a.goal_name)}">${esc(a.goal_name)}</span>
+        <span>${pct.toFixed(1)}% · ${fmt(goal)}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill ${pct >= 100 ? "done" : ""}" style="width:${pct}%"></div></div>
+      <div class="acct-foot">
+        <span>${st && st.updated_at ? "SYNC " + esc(st.updated_at.slice(11)) : "NO SYNC"}</span>
+        <span>${esc(eta)}</span>
       </div>
     </div>
-    <div class="metrics">
-      <div class="metric"><span>Points</span><b>${s ? fmt(totalPts) : "—"}</b></div>
-      <div class="metric"><span>Today</span><b>${s ? fmt(s.points_earned_today) : "—"}</b></div>
-      <div class="metric"><span>Searches</span><b>${searchTxt}</b></div>
-    </div>
-    <div>
-      <div class="goal-row"><span title="${esc(a.goal_name)}">${esc(a.goal_name)} · ${fmt(goal)} pts</span><span>${pct.toFixed(1)}%</span></div>
-      <div class="progress"><div style="width:${pct}%"></div></div>
-      <div class="goal-row" style="margin-top:6px"><span class="updated">${st && st.updated_at ? "Updated " + esc(st.updated_at) : "No run yet"}</span><span>${esc(eta)}</span></div>
-    </div>
-    <div class="card-actions">
-      <button class="btn ${a.has_profile ? "ghost" : "primary"} small" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "Signing in…" : a.has_profile ? "Re-sign in" : "Sign in"}</button>
-      <button class="btn primary small" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>▶ Run</button>
-      <button class="btn ghost small" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "Disable" : "Enable"}</button>
-      <button class="btn ghost small" data-act="goal">🎯 Goal</button>
-      <button class="btn ghost small" data-act="remove" ${busy ? "disabled" : ""} title="Remove from list">🗑</button>
+
+    <div class="acct-actions">
+      <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
+      <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
+      <button class="btn ghost sm" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "MUTE" : "ENABLE"}</button>
+      <button class="btn ghost sm" data-act="goal">GOAL</button>
+      <button class="btn ghost sm icon-only" data-act="remove" ${busy ? "disabled" : ""} title="Remove profile from config">DEL</button>
     </div>
   </article>`;
 }
@@ -149,7 +205,8 @@ async function refresh() {
     state = await api("/api/state");
     render();
   } catch (e) {
-    $("#status-text").textContent = "GUI server offline";
+    $("#status-pill").className = "cmd-status";
+    $("#status-text").textContent = "SYS: OFFLINE";
   }
 }
 
@@ -162,21 +219,52 @@ function classifyLine(line) {
   return "";
 }
 
-function lineMatchesFilter(line, filter) {
-  if (!filter) return true;
-  return line.includes(`[${filter}]`) || line.includes(`'${filter}'`) || line.includes(`${filter}/`) || line.startsWith("[GUI]");
+function lineMatches(line, cls) {
+  const acct = $("#log-filter").value;
+  if (acct && !(line.includes(`[${acct}]`) || line.includes(`'${acct}'`) || line.includes(`${acct}/`) || line.startsWith("[GUI]"))) {
+    return false;
+  }
+  if (levelFilter === "warn" && cls !== "warn" && cls !== "error") return false;
+  if (levelFilter === "error" && cls !== "error") return false;
+  return true;
+}
+
+function applyLogFilters() {
+  let visible = 0;
+  document.querySelectorAll(".log-line").forEach((el) => {
+    const show = lineMatches(el.dataset.raw, el.dataset.cls);
+    el.hidden = !show;
+    if (show) visible++;
+  });
+  $("#log-count").textContent = `${visible} LINES`;
+  if ($("#autoscroll").checked) $("#logs").scrollTop = $("#logs").scrollHeight;
 }
 
 function appendLog(line) {
   const logs = $("#logs");
-  const div = document.createElement("div");
-  div.className = "log-line " + classifyLine(line);
-  div.textContent = line;
-  div.dataset.raw = line;
-  div.hidden = !lineMatchesFilter(line, $("#log-filter").value);
-  logs.appendChild(div);
+  logCounter++;
+  const cls = classifyLine(line);
+  const row = document.createElement("div");
+  row.className = "log-line" + (cls ? " " + cls : "");
+  row.dataset.raw = line;
+  row.dataset.cls = cls;
+
+  const num = document.createElement("span");
+  num.className = "log-num";
+  num.textContent = String(logCounter).padStart(3, "0");
+
+  const msg = document.createElement("span");
+  msg.textContent = line;
+
+  row.appendChild(num);
+  row.appendChild(msg);
+  row.hidden = !lineMatches(line, cls);
+  logs.appendChild(row);
+
   while (logs.childElementCount > 2500) logs.firstElementChild.remove();
-  if ($("#autoscroll").checked && !div.hidden) logs.scrollTop = logs.scrollHeight;
+  const visibleCount = logs.querySelectorAll(".log-line:not([hidden])").length;
+  $("#log-count").textContent = `${visibleCount} LINES`;
+  if ($("#autoscroll").checked && !row.hidden) logs.scrollTop = logs.scrollHeight;
 }
 
 function connectLogs() {
@@ -184,7 +272,7 @@ function connectLogs() {
   es.onmessage = (ev) => {
     try { appendLog(JSON.parse(ev.data).line); } catch (_) { /* ignore */ }
   };
-  es.onerror = () => { /* EventSource auto-reconnects with Last-Event-ID */ };
+  es.onerror = () => { /* auto-reconnects via Last-Event-ID */ };
 }
 
 // ---------------------------------------------------------------- settings
@@ -203,47 +291,48 @@ const closeSettings = () => $("#settings-modal").classList.add("hidden");
 // ---------------------------------------------------------------- events
 function bind() {
   $("#btn-run").addEventListener("click", () =>
-    act(() => api("/api/run", { mode: "run", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "Run started"));
+    act(() => api("/api/run", { mode: "run", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "RUN DISPATCHED"));
   $("#btn-daemon").addEventListener("click", () =>
-    act(() => api("/api/run", { mode: "daemon", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "Daemon started"));
-  $("#btn-stop").addEventListener("click", () => act(() => api("/api/stop", {}), "Stopping…"));
+    act(() => api("/api/run", { mode: "daemon", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "DAEMON STARTED"));
+  $("#btn-stop").addEventListener("click", () => act(() => api("/api/stop", {}), "ABORT SIGNAL SENT"));
 
   $("#add-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const input = $("#add-name");
     const name = input.value.trim();
     if (!name) return;
-    act(async () => { await api("/api/accounts/add", { name }); input.value = ""; }, `Added ${name}. Click “Sign in” next.`);
+    act(async () => { await api("/api/accounts/add", { name }); input.value = ""; }, `PROFILE '${name}' ADDED`);
   });
 
   $("#accounts").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-act]");
     if (!btn) return;
-    const name = btn.closest(".card").dataset.name;
+    const name = btn.closest(".acct-card").dataset.name;
     const actName = btn.dataset.act;
-    if (actName === "login") act(() => api("/api/login/start", { name }), "Browser opening — sign in there");
-    else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `Running ${name}`);
+    if (actName === "login") act(() => api("/api/login/start", { name }), `AUTH BROWSER OPENED FOR ${name}`);
+    else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `RUN DISPATCHED: ${name}`);
     else if (actName === "toggle") act(() => api("/api/accounts/toggle", { name }));
     else if (actName === "remove") {
-      if (confirm(`Remove "${name}" from the list?\n(Its saved browser login folder stays on disk.)`))
-        act(() => api("/api/accounts/remove", { name }), `Removed ${name}`);
+      if (confirm(`Remove "${name}" from config.json?\n(Browser profile folder on disk will be kept.)`))
+        act(() => api("/api/accounts/remove", { name }), `PROFILE '${name}' REMOVED`);
     } else if (actName === "goal") {
       const acc = state.accounts.find((a) => a.name === name);
       const pts = prompt(`Goal points for ${name}:`, acc ? acc.goal_points : 11965);
       if (pts === null) return;
       const gname = prompt("Goal name:", acc ? acc.goal_name : "");
-      act(() => api("/api/accounts/goal", { name, goal_points: pts, goal_name: gname || undefined }), "Goal updated");
+      act(() => api("/api/accounts/goal", { name, goal_points: pts, goal_name: gname || undefined }), "GOAL UPDATED");
     }
   });
 
-  $("#btn-login-done").addEventListener("click", () => act(() => api("/api/login/done", {}), "Saving session…"));
-  $("#btn-login-cancel").addEventListener("click", () => act(() => api("/api/login/cancel", {}), "Sign-in cancelled"));
+  $("#btn-login-done").addEventListener("click", () => act(() => api("/api/login/done", {}), "SAVING AUTH SESSION..."));
+  $("#btn-login-cancel").addEventListener("click", () => act(() => api("/api/login/cancel", {}), "AUTH CANCELLED"));
 
   $("#btn-settings").addEventListener("click", openSettings);
   $("#btn-close-settings").addEventListener("click", closeSettings);
   $("#btn-cancel-settings").addEventListener("click", closeSettings);
   $("#settings-modal").addEventListener("click", (e) => { if (e.target.id === "settings-modal") closeSettings(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
+
   $("#settings-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const payload = {};
@@ -251,18 +340,30 @@ function bind() {
       if (!el.name) return;
       payload[el.name] = el.type === "checkbox" ? el.checked : el.value;
     });
-    act(async () => { await api("/api/settings", payload); closeSettings(); }, "Settings saved");
+    act(async () => { await api("/api/settings", payload); closeSettings(); }, "CONFIG WRITTEN");
   });
 
-  $("#log-filter").addEventListener("change", () => {
-    const f = $("#log-filter").value;
-    document.querySelectorAll(".log-line").forEach((el) => { el.hidden = !lineMatchesFilter(el.dataset.raw, f); });
-    $("#logs").scrollTop = $("#logs").scrollHeight;
+  $("#log-filter").addEventListener("change", applyLogFilters);
+  $("#lvl-pills").addEventListener("click", (e) => {
+    const pill = e.target.closest(".pill");
+    if (!pill) return;
+    levelFilter = pill.dataset.lvl || "";
+    $("#lvl-pills").querySelectorAll(".pill").forEach((p) => p.classList.toggle("active", p === pill));
+    applyLogFilters();
   });
-  $("#btn-clear").addEventListener("click", () => act(async () => { await api("/api/logs/clear", {}); $("#logs").innerHTML = ""; }));
+
+  $("#btn-clear").addEventListener("click", () =>
+    act(async () => {
+      await api("/api/logs/clear", {});
+      $("#logs").innerHTML = "";
+      logCounter = 0;
+      $("#log-count").textContent = "0 LINES";
+    }));
 }
 
 bind();
 refresh();
 connectLogs();
+updateClock();
 setInterval(refresh, 3000);
+setInterval(updateClock, 1000);
