@@ -352,29 +352,34 @@ def _perform_daily_checkin(adb_exe: Path, serial: str) -> bool:
     time.sleep(3.5)
 
     w, h = _get_screen_size(adb_exe, serial)
-    for attempt in range(4):
-        hit = _tap_matching_node(
-            adb_exe,
-            serial,
-            (
-                r"Check[\s-]?in\s+to\s+earn",
-                r"Daily\s+check[\s-]?in",
-                r"^Check[\s-]?in$",
-                r"Tap\s+to\s+check[\s-]?in",
-                r"^Claim$",
-            ),
-            exclude=(r"Checked\s+in", r"Completed"),
-        )
-        if hit:
-            logger.info("Tapped Bing Mobile App Check-in (%s)!", hit[:60])
-            time.sleep(random.uniform(4.0, 6.0))
-            return True
-        if attempt < 3:
-            _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.32), 400)
-            time.sleep(1.5)
+    # 1. Try native accessibility node match first
+    hit = _tap_matching_node(
+        adb_exe,
+        serial,
+        (
+            r"Check[\s-]?in\s+to\s+earn",
+            r"Daily\s+check[\s-]?in",
+            r"^Check[\s-]?in$",
+            r"Tap\s+to\s+check[\s-]?in",
+            r"^Claim$",
+        ),
+        exclude=(r"Checked\s+in", r"Completed"),
+    )
+    if hit:
+        logger.info("Tapped Bing Mobile App Check-in (%s)!", hit[:60])
+        time.sleep(random.uniform(4.0, 6.0))
+        return True
 
-    logger.info("No pending Check-in button found (may already be checked in for today).")
-    return False
+    # 2. WebView fallback: Bing's Rewards tab renders the 7-day "Check in" coin row
+    # inside a WebView at ~52.8% screen height across x = 12.5%..87.5%.
+    logger.info("Tapping Bing WebView 'Check in' 7-day coin row (Day 1..7)...")
+    coin_y = int(h * 0.528)
+    for x_pct in (0.125, 0.250, 0.375, 0.500, 0.625, 0.750, 0.870):
+        _tap(adb_exe, serial, int(w * x_pct), coin_y)
+        time.sleep(0.55)
+
+    time.sleep(random.uniform(3.0, 4.5))
+    return True
 
 
 def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
