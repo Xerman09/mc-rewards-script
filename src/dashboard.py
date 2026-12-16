@@ -223,20 +223,81 @@ def _count_incomplete_cards(page: Page) -> int:
 
 
 def _claim_ready_points(page: Page) -> int:
-    """Click 'Claim' button on the redesigned /dashboard if 'Ready to claim' points exist."""
+    """Open 'Ready to claim' on /dashboard and click 'Claim points' inside the modal."""
     claimed = 0
     try:
-        claim_btn = page.locator("button:has-text('Claim'), a:has-text('Claim')").first
-        if claim_btn.count() > 0 and claim_btn.is_visible(timeout=1500):
-            text = (claim_btn.inner_text(timeout=500) or "").strip()
-            if text.lower() == "claim":
-                logger.info("Claiming 'Ready to claim' points on dashboard...")
-                claim_btn.click(timeout=5000)
-                time.sleep(random.uniform(2.0, 3.5))
-                claimed += 1
+        ready_btn = page.locator("button:has-text('Ready to claim')").first
+        if ready_btn.count() == 0 or not ready_btn.is_visible(timeout=1500):
+            return 0
+        text = " ".join((ready_btn.inner_text(timeout=800) or "").split())
+        # Skip if 0 points ready to claim
+        num_match = re.search(r"Ready to claim\s+(\d+)", text, re.IGNORECASE)
+        if num_match and int(num_match.group(1)) == 0:
+            return 0
+
+        logger.info("Opening '%s' modal to claim pending points...", text[:60])
+        ready_btn.click(timeout=5000)
+        time.sleep(random.uniform(1.8, 2.8))
+
+        claim_modal_btn = page.locator(
+            "button:has-text('Claim points'), button:has-text('Claim all')"
+        ).first
+        if claim_modal_btn.count() > 0 and claim_modal_btn.is_visible(timeout=2500):
+            logger.info("Clicking 'Claim points' in modal...")
+            claim_modal_btn.click(timeout=5000)
+            time.sleep(random.uniform(2.5, 4.0))
+            claimed += 1
+
+        try:
+            page.keyboard.press("Escape")
+            time.sleep(0.6)
+        except Exception:
+            pass
     except Exception as exc:
         logger.debug("Ready-to-claim check skipped: %s", exc)
     return claimed
+
+
+def _sweep_dashboard_plus_sections(page: Page) -> int:
+    """Click collapsible +5 onboarding/progress section buttons on /dashboard."""
+    completed = 0
+    try:
+        buttons = page.evaluate(
+            r"""() => {
+                const out = [];
+                let idx = 0;
+                for (const b of document.querySelectorAll('button')) {
+                    b.removeAttribute('data-mc-sec');
+                    const text = (b.innerText || '').replace(/\s+/g, ' ').trim();
+                    const lower = text.toLowerCase();
+                    if (!/\+\s*\d+/.test(text)) continue;
+                    if (lower.includes('ready to claim') || lower.includes('level required') || lower.includes('locked')) continue;
+                    // Match section header buttons like "Your progress +5", "Your activity +5", etc.
+                    if (text.length > 60) continue;
+                    b.setAttribute('data-mc-sec', String(idx));
+                    out.push({ idx: String(idx), text });
+                    idx++;
+                }
+                return out;
+            }"""
+        )
+        for item in buttons[:10]:
+            idx = item["idx"]
+            label = item["text"]
+            btn = page.locator(f"button[data-mc-sec='{idx}']").first
+            if btn.count() == 0:
+                continue
+            try:
+                btn.scroll_into_view_if_needed(timeout=3000)
+                logger.info("Expanding dashboard bonus section: %s", label)
+                btn.click(timeout=5000)
+                time.sleep(random.uniform(1.8, 3.0))
+                completed += 1
+            except Exception as exc:
+                logger.debug("Section '%s' click skipped: %s", label, exc)
+    except Exception as exc:
+        logger.debug("Dashboard +5 sections sweep skipped: %s", exc)
+    return completed
 
 
 def _find_and_tag_bing_offer_cards(page: Page, attr_name: str = "data-mc-offer") -> list[dict[str, str]]:
@@ -250,6 +311,7 @@ def _find_and_tag_bing_offer_cards(page: Page, attr_name: str = "data-mc-offer")
                 let idx = 0;
                 for (const a of links) {
                     a.removeAttribute(attr);
+                    if (a.offsetParent === null) continue;
                     const href = a.getAttribute('href') || '';
                     const text = (a.innerText || '').replace(/\s+/g, ' ').trim();
                     const lower = text.toLowerCase();
@@ -391,8 +453,9 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
 
     result = DashboardSweepResult()
 
-    # 0. Claim any 'Ready to claim' points on redesigned /dashboard
+    # 0. Claim any 'Ready to claim' points and expand +5 bonus sections on /dashboard
     result.level_up_completed += _claim_ready_points(page)
+    result.level_up_completed += _sweep_dashboard_plus_sections(page)
 
     # 1. Redesigned 2026 Daily Set (+10 x 3, protects Daily Set Streak & 12-stamp puzzle)
     result.daily_set_completed += _sweep_redesigned_daily_set(page, llm_api_key=llm_api_key)
@@ -439,10 +502,11 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
     # 5. Punch Cards
     result.punch_cards_completed = _sweep_punch_cards(page, llm_api_key=llm_api_key)
 
-    # Reload dashboard to count any remaining incomplete classic cards
+    # Reload dashboard to claim any newly unlocked points & count remaining classic cards
     try:
         page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
         time.sleep(random.uniform(1.5, 2.5))
+        result.level_up_completed += _claim_ready_points(page)
         result.incomplete_remaining = _count_incomplete_cards(page)
     except Exception:
         result.incomplete_remaining = 0
