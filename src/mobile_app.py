@@ -349,7 +349,7 @@ def _perform_daily_checkin(adb_exe: Path, serial: str) -> bool:
         return False
 
     logger.info("Opened Rewards in Bing app (%s). Looking for Daily Check-in...", opened[:50])
-    time.sleep(3.5)
+    time.sleep(2.5)
 
     w, h = _get_screen_size(adb_exe, serial)
     # 1. Try native accessibility node match first
@@ -367,7 +367,7 @@ def _perform_daily_checkin(adb_exe: Path, serial: str) -> bool:
     )
     if hit:
         logger.info("Tapped Bing Mobile App Check-in (%s)!", hit[:60])
-        time.sleep(random.uniform(4.0, 6.0))
+        time.sleep(random.uniform(2.5, 3.5))
         return True
 
     # 2. WebView fallback: Bing's Rewards tab renders the 7-day "Check in" coin row
@@ -376,9 +376,9 @@ def _perform_daily_checkin(adb_exe: Path, serial: str) -> bool:
     coin_y = int(h * 0.528)
     for x_pct in (0.125, 0.250, 0.375, 0.500, 0.625, 0.750, 0.870):
         _tap(adb_exe, serial, int(w * x_pct), coin_y)
-        time.sleep(0.55)
+        time.sleep(0.35)
 
-    time.sleep(random.uniform(3.0, 4.5))
+    time.sleep(random.uniform(2.0, 2.8))
     return True
 
 
@@ -431,16 +431,16 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
             break
         _back(adb_exe, serial)
-        time.sleep(1.2)
-    time.sleep(2.5)
+        time.sleep(0.8)
+    time.sleep(1.5)
 
     w, h = _get_screen_size(adb_exe, serial)
     read_count = 0
     seen_titles: set[str] = set()
 
     # Scroll past the top search bar into the news feed
-    _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.25), 400)
-    time.sleep(1.5)
+    _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.25), 320)
+    time.sleep(1.0)
 
     scroll_attempts = 0
     max_scrolls = articles_target * 3
@@ -449,8 +449,8 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         scroll_attempts += 1
         node = _find_news_headline_node(adb_exe, serial, h, seen_titles)
         if node is None:
-            _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.24), 400)
-            time.sleep(1.3)
+            _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.24), 320)
+            time.sleep(0.9)
             continue
 
         title = str(node["text"]).strip()
@@ -462,19 +462,18 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
             title[:65],
         )
         _tap(adb_exe, serial, int(node["cx"]), int(node["cy"]))
-        time.sleep(random.uniform(3.0, 4.5))
+        time.sleep(random.uniform(2.0, 2.8))
 
-        for _ in range(2):
-            _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.30), 380)
-            time.sleep(random.uniform(1.8, 3.0))
+        _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.28), 320)
+        time.sleep(random.uniform(1.2, 1.8))
 
         read_count += 1
         _back(adb_exe, serial)
-        time.sleep(random.uniform(1.5, 2.5))
+        time.sleep(random.uniform(0.8, 1.2))
 
         # Scroll down to load fresh headlines
-        _swipe(adb_exe, serial, w // 2, int(h * 0.76), w // 2, int(h * 0.26), 400)
-        time.sleep(random.uniform(1.2, 2.0))
+        _swipe(adb_exe, serial, w // 2, int(h * 0.76), w // 2, int(h * 0.26), 320)
+        time.sleep(random.uniform(0.7, 1.1))
 
     logger.info("Completed %d/%d Read-to-Earn news article reads in Bing Mobile App.", read_count, articles_target)
     return read_count
@@ -534,7 +533,7 @@ def run_mobile_app_tasks(
         serial=serial,
         timeout=15,
     )
-    time.sleep(6.0)
+    time.sleep(4.0)
 
     checkin_ok = _perform_daily_checkin(adb_exe, serial)
     articles_read = _perform_read_to_earn(adb_exe, serial, articles_target=read_articles)

@@ -177,12 +177,12 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
             logger.info("Checking quest/punch card: %s", full_url)
             tab = page.context.new_page()
             try:
-                tab.goto(full_url, wait_until="domcontentloaded", timeout=20000)
+                tab.goto(full_url, wait_until="domcontentloaded", timeout=18000)
                 try:
-                    tab.wait_for_load_state("networkidle", timeout=8000)
+                    tab.wait_for_load_state("networkidle", timeout=4000)
                 except Exception:
                     pass
-                time.sleep(random.uniform(1.2, 2.0))
+                time.sleep(random.uniform(0.6, 1.0))
 
                 # Tag 2026 Quest task links (Bing search/RewardsDO links or Explore/Activate CTAs)
                 # plus legacy punch card CTAs, excluding header/footer chrome links.
@@ -240,15 +240,15 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
 
                         if child is not None:
                             solve_activity(child, llm_api_key=llm_api_key)
-                            time.sleep(random.uniform(4.5, 7.0))
+                            time.sleep(random.uniform(2.5, 4.0))
                             try:
                                 child.close()
                             except Exception:
                                 pass
                         else:
-                            time.sleep(random.uniform(3.5, 5.5))
+                            time.sleep(random.uniform(2.0, 3.2))
                             if full_url not in (tab.url or ""):
-                                tab.goto(full_url, wait_until="domcontentloaded", timeout=20000)
+                                tab.goto(full_url, wait_until="domcontentloaded", timeout=18000)
                         completed += 1
                     except Exception as exc:
                         logger.debug("Quest task '%s' skipped: %s", label, exc)
@@ -436,17 +436,17 @@ def _click_tagged_offer_cards(
 
             if tab is not None:
                 outcome = solve_activity(tab, llm_api_key=llm_api_key)
-                wait_sec = random.uniform(5.0, 8.0)
+                wait_sec = random.uniform(3.0, 4.5)
                 logger.info("%s '%s' handled (%s); waiting %.1fs for points...", group_label, title, outcome, wait_sec)
                 time.sleep(wait_sec)
                 completed += 1
             elif return_url not in (page.url or "").lower():
                 outcome = solve_activity(page, llm_api_key=llm_api_key)
-                wait_sec = random.uniform(5.0, 8.0)
+                wait_sec = random.uniform(3.0, 4.5)
                 logger.info("%s '%s' handled in-tab (%s); waiting %.1fs...", group_label, title, outcome, wait_sec)
                 time.sleep(wait_sec)
                 completed += 1
-                page.goto(return_url, wait_until="domcontentloaded", timeout=25000)
+                page.goto(return_url, wait_until="domcontentloaded", timeout=20000)
         except Exception as exc:
             logger.warning("Failed %s '%s': %s", group_label, title, exc)
         finally:
@@ -455,7 +455,7 @@ def _click_tagged_offer_cards(
                     tab.close()
                 except Exception:
                     pass
-            time.sleep(random.uniform(1.0, 2.0))
+            time.sleep(random.uniform(0.5, 1.0))
     return completed
 
 
