@@ -32,6 +32,7 @@ PORT = int(os.environ.get("MC_REWARDS_GUI_PORT", "8765"))
 
 SETTINGS_KEYS = {
     "headless": bool,
+    "use_mobile_emulation": bool,
     "goal_name": str,
     "goal_points": int,
     "batch_size_desktop": int,

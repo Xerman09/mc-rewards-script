@@ -29,6 +29,7 @@ LOG_FILE_PATH = PROJECT_ROOT / "logs" / "agent.log"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "headless": True,
+    "use_mobile_emulation": True,
     "goal_name": "PHP 500 Puregold Gift Card",
     "goal_points": 11965,
     "batch_size_desktop": 4,
@@ -221,6 +222,7 @@ def execute_single_cycle(
 ) -> tuple[RewardsStatus, DashboardSweepResult]:
     """Run one full cycle for a single account: status -> dashboard -> desktop & mobile searches -> final status."""
     headless = bool(config.get("headless", True)) if headless_override is None else headless_override
+    use_mobile = bool(config.get("use_mobile_emulation", True))
     organic_chance = float(config.get("organic_click_chance", 0.35))
     min_delay = float(config.get("min_delay_sec", 6))
     max_delay = float(config.get("max_delay_sec", 14))
@@ -228,6 +230,7 @@ def execute_single_cycle(
     mobile_batch_limit = int(config.get("batch_size_mobile", 4))
 
     sweep_result = DashboardSweepResult()
+    mobile_count = 0
     logger.info("--- Starting cycle for account '%s' (profile: %s) ---", account.name, account.profile_dir)
 
     # Phase 1: Desktop context (status check, dashboard sweep, desktop searches)
@@ -254,13 +257,23 @@ def execute_single_cycle(
         # Sweep Daily Set, Level-Up tasks, More Activities, and Punch Cards
         sweep_result = sweep_dashboard(page, llm_api_key=account.llm_api_key)
 
-        # Determine how many desktop searches to run in this batch
-        desktop_needed = before_status.searches_remaining_desktop
-        if desktop_needed == 0 and before_status.mobile_search_max == 0:
-            # Combined PH search cap (no separate mobile counter)
-            desktop_needed = before_status.searches_remaining_total
+        # Determine how many desktop vs. mobile searches to run in this cycle
+        if before_status.mobile_search_max > 0:
+            # Separate PC + Mobile caps
+            desktop_count = min(desktop_batch_limit, before_status.searches_remaining_desktop)
+            mobile_count = min(mobile_batch_limit, before_status.searches_remaining_mobile) if use_mobile else 0
+        else:
+            # Combined PH search cap: split remaining searches between Edge Desktop & Edge Mobile
+            total_needed = before_status.searches_remaining_total
+            if use_mobile and mobile_batch_limit > 0 and total_needed > 1:
+                desktop_target = (total_needed + 1) // 2
+                desktop_count = min(desktop_batch_limit, desktop_target)
+                remaining_after_desktop = max(0, total_needed - desktop_count)
+                mobile_count = min(mobile_batch_limit, remaining_after_desktop)
+            else:
+                desktop_count = min(desktop_batch_limit, total_needed)
+                mobile_count = 0
 
-        desktop_count = min(desktop_batch_limit, desktop_needed)
         if desktop_count > 0:
             run_search_batch(
                 page,
@@ -274,9 +287,7 @@ def execute_single_cycle(
         else:
             logger.info("[%s] Desktop search cap already reached for today.", account.name)
 
-    # Phase 2: Mobile emulation context (if mobile search points remain)
-    mobile_needed = before_status.searches_remaining_mobile
-    mobile_count = min(mobile_batch_limit, mobile_needed)
+    # Phase 2: Edge Mobile emulation context (separate mobile cap or split PH combined cap)
     if mobile_count > 0:
         with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=True) as mob_context:
             mob_page = get_or_create_page(mob_context)

@@ -1,5 +1,6 @@
 {
   "headless": true,
+  "use_mobile_emulation": true,
   "goal_name": "PHP 500 Puregold Gift Card",
   "goal_points": 11965,
   "batch_size_desktop": 4,
