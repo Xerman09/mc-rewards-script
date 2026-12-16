@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rewards Control Panel – Microsoft Rewards Agent</title>
+  <meta name="description" content="Local control panel to manage Microsoft Rewards accounts, start runs, and watch live progress." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="topbar glass">
+    <div class="brand">
+      <div class="logo">R</div>
+      <div>
+        <h1>Rewards Control Panel</h1>
+        <p class="sub">PH-optimized Microsoft Rewards agent</p>
+      </div>
+    </div>
+    <div class="status-pill" id="status-pill"><span class="dot"></span><span id="status-text">Idle</span></div>
+    <div class="top-actions">
+      <button class="btn ghost" id="btn-settings" title="Settings">⚙ Settings</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="col-main">
+      <!-- Summary -->
+      <div class="stats">
+        <div class="stat glass"><span class="stat-label">Accounts</span><span class="stat-value" id="stat-accounts">0</span></div>
+        <div class="stat glass"><span class="stat-label">Total points</span><span class="stat-value" id="stat-points">0</span></div>
+        <div class="stat glass"><span class="stat-label">Earned today</span><span class="stat-value" id="stat-today">0</span></div>
+        <div class="stat glass"><span class="stat-label">Daily caps done</span><span class="stat-value" id="stat-done">0/0</span></div>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls glass">
+        <div class="control-group">
+          <label for="target-select" class="lbl">Target</label>
+          <select id="target-select"><option value="">All enabled accounts</option></select>
+        </div>
+        <label class="check"><input type="checkbox" id="headed-check" /> Show browser</label>
+        <div class="control-buttons">
+          <button class="btn primary" id="btn-run">▶ Run once</button>
+          <button class="btn accent" id="btn-daemon">⟳ Start daemon</button>
+          <button class="btn danger" id="btn-stop" disabled>■ Stop</button>
+        </div>
+      </div>
+
+      <!-- Accounts -->
+      <div class="section-head">
+        <h2>Accounts</h2>
+        <form id="add-form" class="add-form">
+          <input id="add-name" type="text" placeholder="New account name (e.g. acc2)" maxlength="40" autocomplete="off" />
+          <button class="btn primary" type="submit" id="btn-add">＋ Add</button>
+        </form>
+      </div>
+
+      <div id="login-banner" class="login-banner glass hidden">
+        <div>
+          <strong>Signing in to <span id="login-name"></span></strong>
+          <p>Complete sign-in in the browser window (click <em>Yes</em> on “Stay signed in?”), wait for the Rewards dashboard, then click the button.</p>
+        </div>
+        <div class="banner-actions">
+          <button class="btn success" id="btn-login-done">✓ I'm signed in</button>
+          <button class="btn ghost" id="btn-login-cancel">Cancel</button>
+        </div>
+      </div>
+
+      <div id="accounts" class="accounts"></div>
+      <div id="empty" class="empty glass hidden">No accounts yet. Add one above, then click <b>Sign in</b>.</div>
+    </section>
+
+    <!-- Logs -->
+    <section class="col-logs glass">
+      <div class="logs-head">
+        <h2>Live logs</h2>
+        <div class="logs-tools">
+          <select id="log-filter"><option value="">All</option></select>
+          <label class="check small"><input type="checkbox" id="autoscroll" checked /> Auto-scroll</label>
+          <button class="btn ghost small" id="btn-clear">Clear</button>
+        </div>
+      </div>
+      <div id="logs" class="logs" role="log" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <!-- Settings modal -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card glass">
+      <div class="modal-head">
+        <h2 id="settings-title">Settings</h2>
+        <button class="icon-btn" id="btn-close-settings" aria-label="Close">✕</button>
+      </div>
+      <form id="settings-form" class="settings-grid">
+        <label class="check full"><input type="checkbox" name="headless" /> Run hidden (headless)</label>
+        <label>Default goal name<input name="goal_name" type="text" /></label>
+        <label>Default goal points<input name="goal_points" type="number" min="1" /></label>
+        <label>Desktop searches / cycle<input name="batch_size_desktop" type="number" min="0" /></label>
+        <label>Mobile searches / cycle<input name="batch_size_mobile" type="number" min="0" /></label>
+        <label>Cooldown (min)<input name="cooldown_minutes" type="number" step="0.5" min="1" /></label>
+        <label>Cooldown jitter (± min)<input name="cooldown_jitter_minutes" type="number" step="0.5" min="0" /></label>
+        <label>Delay between accounts min (s)<input name="account_delay_min_sec" type="number" min="0" /></label>
+        <label>Delay between accounts max (s)<input name="account_delay_max_sec" type="number" min="0" /></label>
+        <label>Search delay min (s)<input name="min_delay_sec" type="number" step="0.5" min="0" /></label>
+        <label>Search delay max (s)<input name="max_delay_sec" type="number" step="0.5" min="0" /></label>
+        <label>Organic click chance (0–1)<input name="organic_click_chance" type="number" step="0.05" min="0" max="1" /></label>
+        <label class="full">LLM API key (optional, Gemini or OpenAI)<input name="llm_api_key" type="password" autocomplete="off" /></label>
+        <div class="modal-actions full">
+          <button type="button" class="btn ghost" id="btn-cancel-settings">Cancel</button>
+          <button type="submit" class="btn primary" id="btn-save-settings">Save settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

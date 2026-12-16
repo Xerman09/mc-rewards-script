@@ -55,6 +55,24 @@ mc-rewards-script/
 
 ---
 
+## Using the GUI (Easiest)
+
+```powershell
+python gui.py
+```
+
+This opens a local control panel at `http://127.0.0.1:8765` (only reachable from your PC). From there you can:
+
+- **Add an account** by typing a name and clicking **＋ Add**, then click **Sign in** on its card. When you've signed in, click **“I'm signed in”** in the GUI.
+- **Run once** or **Start daemon** for one account or all enabled accounts, and **Stop** at any time.
+- See each account's **points, today's points, searches, tier, and goal progress**.
+- Watch **live logs**, filtered by account if you want.
+- Change all `config.json` options in **⚙ Settings**.
+
+Close the terminal window (or press `Ctrl+C`) to quit. Any running job stops too.
+
+---
+
 ## First-Time Login (`--login`)
 
 Before running in automated headless mode, sign in once manually so your session cookies (including 2FA / Passkeys) are saved in `./ms_profile`:

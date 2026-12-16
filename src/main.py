@@ -201,6 +201,18 @@ def select_accounts(
     return enabled_accounts
 
 
+def write_account_status(account: AccountProfile, data: dict[str, Any]) -> None:
+    """Persist the latest account snapshot to logs/<name>/status.json for the GUI."""
+    path = account.goal_history_path.parent / "status.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = dict(data)
+        payload["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    except Exception as exc:
+        logger.debug("Could not write status for %s: %s", account.name, exc)
+
+
 def execute_single_cycle(
     config: dict[str, Any],
     account: AccountProfile,
@@ -228,6 +240,7 @@ def execute_single_cycle(
                 account.name,
                 account.name,
             )
+            write_account_status(account, {"authenticated": False})
             return before_status, sweep_result
 
         log_goal_progress(
@@ -281,13 +294,15 @@ def execute_single_cycle(
     with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as check_context:
         check_page = get_or_create_page(check_context)
         after_status = fetch_rewards_status(check_page)
-        log_goal_progress(
+        summary = log_goal_progress(
             after_status,
             goal_name=account.goal_name,
             goal_points=account.goal_points,
             history_path=account.goal_history_path,
             account_name=account.name,
         )
+        summary["authenticated"] = after_status.is_authenticated
+        write_account_status(account, summary)
 
     return after_status, sweep_result
 
@@ -482,6 +497,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Force visible browser window (overrides headless=true in config.json).",
     )
+    parser.add_argument(
+        "--login-signal-file",
+        type=Path,
+        default=None,
+        help=argparse.SUPPRESS,  # used by the GUI to finish --login without pressing Enter
+    )
     return parser
 
 
@@ -549,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.login:
         account = target_accounts[0]
         logger.info("Starting login flow for account '%s'...", account.name)
-        run_login_flow(profile_dir=account.profile_dir)
+        run_login_flow(profile_dir=account.profile_dir, signal_file=args.login_signal_file)
         return 0
 
     if args.run:

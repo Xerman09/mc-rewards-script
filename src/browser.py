@@ -103,20 +103,56 @@ def get_or_create_page(context: BrowserContext) -> Page:
     return context.new_page()
 
 
-def run_login_flow(profile_dir: str | Path = "./ms_profile") -> None:
-    """Open a visible browser window for manual Microsoft account sign-in (2FA/Passkeys)."""
+def _wait_for_signal_file(context: BrowserContext, signal_file: Path, timeout_sec: int = 1800) -> None:
+    """Block until the GUI creates `signal_file`, the user closes the browser, or timeout."""
+    import time
+
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if signal_file.exists():
+            break
+        if not context.pages:
+            logger.info("Login browser window was closed.")
+            break
+        time.sleep(0.5)
+    try:
+        signal_file.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def run_login_flow(
+    profile_dir: str | Path = "./ms_profile",
+    signal_file: str | Path | None = None,
+) -> None:
+    """Open a visible browser window for manual Microsoft account sign-in (2FA/Passkeys).
+
+    If `signal_file` is given (GUI mode), waits for that file to appear instead of Enter.
+    """
     logger.info("Starting interactive login mode.")
+    signal_path = Path(signal_file) if signal_file else None
+    if signal_path:
+        signal_path.parent.mkdir(parents=True, exist_ok=True)
+        signal_path.unlink(missing_ok=True)
+
     with open_browser_context(profile_dir=profile_dir, headless=False, mobile=False) as context:
         page = get_or_create_page(context)
         page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded")
-        print("\n" + "=" * 68)
-        print("Microsoft Rewards Interactive Login")
-        print("1. Complete sign-in (including 2FA / Passkeys) in the browser window.")
-        print("2. Click 'Yes' when asked 'Stay signed in?' so the session persists.")
-        print("3. Wait until your Microsoft Rewards dashboard is visible.")
-        print("4. Return here and press [Enter] to save the session and exit.")
-        print("=" * 68)
-        input()
+        if signal_path:
+            logger.info("Sign in in the browser window, then click \"I'm signed in\" in the GUI.")
+            _wait_for_signal_file(context, signal_path)
+            if not context.pages:
+                return
+            page = context.pages[0]
+        else:
+            print("\n" + "=" * 68)
+            print("Microsoft Rewards Interactive Login")
+            print("1. Complete sign-in (including 2FA / Passkeys) in the browser window.")
+            print("2. Click 'Yes' when asked 'Stay signed in?' so the session persists.")
+            print("3. Wait until your Microsoft Rewards dashboard is visible.")
+            print("4. Return here and press [Enter] to save the session and exit.")
+            print("=" * 68)
+            input()
         # Sync Bing SSO cookies before closing the persistent context
         try:
             page.goto("https://www.bing.com/", wait_until="domcontentloaded", timeout=15000)
