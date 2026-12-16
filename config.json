@@ -6,9 +6,19 @@
   "batch_size_mobile": 4,
   "cooldown_minutes": 20,
   "cooldown_jitter_minutes": 5,
+  "account_delay_min_sec": 30,
+  "account_delay_max_sec": 90,
   "organic_click_chance": 0.35,
   "min_delay_sec": 6,
   "max_delay_sec": 14,
   "profile_dir": "./ms_profile",
-  "llm_api_key": ""
+  "llm_api_key": "",
+  "accounts": [
+    {
+      "name": "main",
+      "profile_dir": "./ms_profile/main",
+      "goal_name": "PHP 500 Puregold Gift Card",
+      "goal_points": 11965
+    }
+  ]
 }

@@ -371,8 +371,10 @@ def log_goal_progress(
     goal_name: str = "PHP 500 Puregold Gift Card",
     goal_points: int = 11965,
     history_path: Path = GOAL_HISTORY_FILE,
+    account_name: str = "",
 ) -> dict[str, Any]:
     """Log account status, Puregold goal progress, ETA, and redemption alert."""
+    prefix = f"[{account_name}] " if account_name else ""
     history = _save_goal_history(status, history_path=history_path)
     points_remaining = max(0, goal_points - status.total_points)
     rolling_avg = compute_rolling_daily_average(
@@ -382,8 +384,9 @@ def log_goal_progress(
     eta_days = math.ceil(points_remaining / rolling_avg) if points_remaining > 0 and rolling_avg > 0 else 0
 
     logger.info(
-        "Rewards Status | Tier: %s | Total: %,d pts | Earned Today: %d pts | "
+        "%sRewards Status | Tier: %s | Total: %,d pts | Earned Today: %d pts | "
         "Search Progress: %d/%d (Desktop: %d/%d, Mobile: %d/%d)",
+        prefix,
         status.tier,
         status.total_points,
         status.points_earned_today,
@@ -397,8 +400,9 @@ def log_goal_progress(
 
     if status.total_points >= goal_points:
         logger.warning(
-            "*** GOAL REACHED! *** You have %,d pts (>= %,d pts for %s). "
+            "%s*** GOAL REACHED! *** You have %,d pts (>= %,d pts for %s). "
             "Redeem now and remember to apply your 200-point Gold monthly redemption voucher!",
+            prefix,
             status.total_points,
             goal_points,
             goal_name,
@@ -406,8 +410,9 @@ def log_goal_progress(
     else:
         pct = (status.total_points / goal_points * 100.0) if goal_points > 0 else 0.0
         logger.info(
-            "Goal Tracker (%s): %,d / %,d pts (%.1f%%) | Remaining: %,d pts | "
+            "%sGoal Tracker (%s): %,d / %,d pts (%.1f%%) | Remaining: %,d pts | "
             "Rolling Avg: %.1f pts/day | Estimated Days Left: ~%d day(s)",
+            prefix,
             goal_name,
             status.total_points,
             goal_points,

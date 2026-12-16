@@ -6,8 +6,10 @@ import argparse
 import json
 import logging
 import random
+import re
 import sys
 import time
+from dataclasses import dataclass
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "batch_size_mobile": 4,
     "cooldown_minutes": 20,
     "cooldown_jitter_minutes": 5,
+    "account_delay_min_sec": 30,
+    "account_delay_max_sec": 90,
     "organic_click_chance": 0.35,
     "min_delay_sec": 6,
     "max_delay_sec": 14,
@@ -46,6 +50,32 @@ READ_TO_EARN_REMINDER = (
 )
 
 logger = logging.getLogger("mc_rewards")
+
+
+@dataclass
+class AccountProfile:
+    """Resolved settings and isolated storage paths for one Microsoft account."""
+
+    name: str
+    profile_dir: Path
+    goal_name: str
+    goal_points: int
+    goal_history_path: Path
+    used_queries_path: Path
+    llm_api_key: str = ""
+    enabled: bool = True
+
+
+def _sanitize_name(name: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_")
+    return cleaned or "default"
+
+
+def _resolve_path(raw_path: str | Path) -> Path:
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        return (PROJECT_ROOT / path).resolve()
+    return path.resolve()
 
 
 def setup_logging(log_file: Path = LOG_FILE_PATH) -> None:
@@ -90,22 +120,95 @@ def load_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
     return config
 
 
-def _resolve_profile_path(config: dict[str, Any]) -> Path:
-    raw = Path(config.get("profile_dir", "./ms_profile"))
-    if not raw.is_absolute():
-        return (PROJECT_ROOT / raw).resolve()
-    return raw.resolve()
+def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
+    """Build AccountProfile objects from `accounts` list or legacy single-account fields."""
+    raw_accounts = config.get("accounts")
+    default_goal_name = str(config.get("goal_name", DEFAULT_CONFIG["goal_name"]))
+    default_goal_points = int(config.get("goal_points", DEFAULT_CONFIG["goal_points"]))
+    default_llm_key = str(config.get("llm_api_key", "") or "")
+    base_profile_dir = _resolve_path(config.get("profile_dir", "./ms_profile"))
+
+    profiles: list[AccountProfile] = []
+    if isinstance(raw_accounts, list) and raw_accounts:
+        for idx, item in enumerate(raw_accounts, start=1):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or f"account_{idx}").strip()
+            safe_name = _sanitize_name(name)
+            raw_prof = item.get("profile_dir")
+            prof_dir = _resolve_path(raw_prof) if raw_prof else (base_profile_dir / safe_name)
+            account_log_dir = PROJECT_ROOT / "logs" / safe_name
+            profiles.append(
+                AccountProfile(
+                    name=name,
+                    profile_dir=prof_dir,
+                    goal_name=str(item.get("goal_name", default_goal_name)),
+                    goal_points=int(item.get("goal_points", default_goal_points)),
+                    goal_history_path=account_log_dir / "goal_history.json",
+                    used_queries_path=account_log_dir / "used_queries.json",
+                    llm_api_key=str(item.get("llm_api_key", default_llm_key) or ""),
+                    enabled=bool(item.get("enabled", True)),
+                )
+            )
+    else:
+        # Backward compatibility for single-account config.json without `accounts`
+        profiles.append(
+            AccountProfile(
+                name="default",
+                profile_dir=base_profile_dir,
+                goal_name=default_goal_name,
+                goal_points=default_goal_points,
+                goal_history_path=PROJECT_ROOT / "logs" / "goal_history.json",
+                used_queries_path=PROJECT_ROOT / "logs" / "used_queries.json",
+                llm_api_key=default_llm_key,
+                enabled=True,
+            )
+        )
+
+    return profiles
+
+
+def select_accounts(
+    all_accounts: list[AccountProfile],
+    account_name: str | None = None,
+    run_all: bool = False,
+    *,
+    for_login: bool = False,
+) -> list[AccountProfile]:
+    """Select which configured account(s) to target for the current CLI invocation."""
+    if account_name:
+        matches = [a for a in all_accounts if a.name.lower() == account_name.strip().lower()]
+        if not matches:
+            available = ", ".join(a.name for a in all_accounts)
+            raise ValueError(f"Account '{account_name}' not found in config.json. Available: {available}")
+        return matches
+
+    enabled_accounts = [a for a in all_accounts if a.enabled]
+    if not enabled_accounts:
+        raise ValueError("No enabled accounts found in config.json.")
+
+    if for_login:
+        if len(enabled_accounts) == 1:
+            return enabled_accounts
+        available = ", ".join(a.name for a in enabled_accounts)
+        raise ValueError(
+            f"Multiple accounts are configured ({available}). "
+            "Specify which one to sign in to with `--account <name> --login`."
+        )
+
+    if run_all or len(enabled_accounts) >= 1:
+        return enabled_accounts
+    return enabled_accounts
 
 
 def execute_single_cycle(
     config: dict[str, Any],
+    account: AccountProfile,
     *,
     headless_override: bool | None = None,
 ) -> tuple[RewardsStatus, DashboardSweepResult]:
-    """Run one full cycle: status check -> dashboard sweep -> desktop & mobile search batches -> final status."""
+    """Run one full cycle for a single account: status -> dashboard -> desktop & mobile searches -> final status."""
     headless = bool(config.get("headless", True)) if headless_override is None else headless_override
-    profile_dir = _resolve_profile_path(config)
-    llm_api_key = str(config.get("llm_api_key", "") or "")
     organic_chance = float(config.get("organic_click_chance", 0.35))
     min_delay = float(config.get("min_delay_sec", 6))
     max_delay = float(config.get("max_delay_sec", 14))
@@ -113,23 +216,30 @@ def execute_single_cycle(
     mobile_batch_limit = int(config.get("batch_size_mobile", 4))
 
     sweep_result = DashboardSweepResult()
+    logger.info("--- Starting cycle for account '%s' (profile: %s) ---", account.name, account.profile_dir)
 
     # Phase 1: Desktop context (status check, dashboard sweep, desktop searches)
-    with open_browser_context(profile_dir=profile_dir, headless=headless, mobile=False) as context:
+    with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as context:
         page = get_or_create_page(context)
         before_status = fetch_rewards_status(page)
         if not before_status.is_authenticated:
-            logger.error("Microsoft account is not signed in. Please run `python src/main.py --login` first.")
+            logger.error(
+                "[%s] Microsoft account is not signed in. Run `python src/main.py --account %s --login` first.",
+                account.name,
+                account.name,
+            )
             return before_status, sweep_result
 
         log_goal_progress(
             before_status,
-            goal_name=str(config.get("goal_name", DEFAULT_CONFIG["goal_name"])),
-            goal_points=int(config.get("goal_points", DEFAULT_CONFIG["goal_points"])),
+            goal_name=account.goal_name,
+            goal_points=account.goal_points,
+            history_path=account.goal_history_path,
+            account_name=account.name,
         )
 
         # Sweep Daily Set, Level-Up tasks, More Activities, and Punch Cards
-        sweep_result = sweep_dashboard(page, llm_api_key=llm_api_key)
+        sweep_result = sweep_dashboard(page, llm_api_key=account.llm_api_key)
 
         # Determine how many desktop searches to run in this batch
         desktop_needed = before_status.searches_remaining_desktop
@@ -145,16 +255,17 @@ def execute_single_cycle(
                 organic_click_chance=organic_chance,
                 min_delay_sec=min_delay,
                 max_delay_sec=max_delay,
-                mode_label="Desktop",
+                mode_label=f"{account.name}/Desktop",
+                used_queries_path=account.used_queries_path,
             )
         else:
-            logger.info("Desktop search cap already reached for today.")
+            logger.info("[%s] Desktop search cap already reached for today.", account.name)
 
     # Phase 2: Mobile emulation context (if mobile search points remain)
     mobile_needed = before_status.searches_remaining_mobile
     mobile_count = min(mobile_batch_limit, mobile_needed)
     if mobile_count > 0:
-        with open_browser_context(profile_dir=profile_dir, headless=headless, mobile=True) as mob_context:
+        with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=True) as mob_context:
             mob_page = get_or_create_page(mob_context)
             run_search_batch(
                 mob_page,
@@ -162,17 +273,20 @@ def execute_single_cycle(
                 organic_click_chance=organic_chance,
                 min_delay_sec=min_delay,
                 max_delay_sec=max_delay,
-                mode_label="Mobile",
+                mode_label=f"{account.name}/Mobile",
+                used_queries_path=account.used_queries_path,
             )
 
     # Phase 3: Post-cycle status verification & goal tracking
-    with open_browser_context(profile_dir=profile_dir, headless=headless, mobile=False) as check_context:
+    with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as check_context:
         check_page = get_or_create_page(check_context)
         after_status = fetch_rewards_status(check_page)
         log_goal_progress(
             after_status,
-            goal_name=str(config.get("goal_name", DEFAULT_CONFIG["goal_name"])),
-            goal_points=int(config.get("goal_points", DEFAULT_CONFIG["goal_points"])),
+            goal_name=account.goal_name,
+            goal_points=account.goal_points,
+            history_path=account.goal_history_path,
+            account_name=account.name,
         )
 
     return after_status, sweep_result
@@ -182,47 +296,123 @@ def _is_daily_complete(status: RewardsStatus, sweep: DashboardSweepResult) -> bo
     return status.remaining_search_points <= 0 and sweep.incomplete_remaining == 0
 
 
+def _stagger_between_accounts(config: dict[str, Any], next_account_name: str) -> None:
+    min_s = float(config.get("account_delay_min_sec", 30))
+    max_s = float(config.get("account_delay_max_sec", 90))
+    delay = random.uniform(min(min_s, max_s), max(min_s, max_s))
+    logger.info("Waiting %.0fs before switching to account '%s'...", delay, next_account_name)
+    time.sleep(delay)
+
+
+def run_single_pass(
+    config: dict[str, Any],
+    accounts: list[AccountProfile],
+    *,
+    headless_override: bool | None = None,
+) -> int:
+    """Run one cooldown-safe cycle across each selected account sequentially."""
+    any_unauthenticated = False
+    all_done = True
+
+    for idx, account in enumerate(accounts):
+        status, sweep = execute_single_cycle(config, account, headless_override=headless_override)
+        if not status.is_authenticated:
+            any_unauthenticated = True
+            all_done = False
+        elif not _is_daily_complete(status, sweep):
+            all_done = False
+        else:
+            logger.info("[%s] All daily tasks and search caps completed!", account.name)
+
+        if idx < len(accounts) - 1:
+            _stagger_between_accounts(config, accounts[idx + 1].name)
+
+    if all_done and not any_unauthenticated:
+        logger.info(READ_TO_EARN_REMINDER)
+    return 1 if any_unauthenticated else 0
+
+
 def run_daemon(
     config: dict[str, Any],
+    accounts: list[AccountProfile],
     *,
     headless_override: bool | None = None,
     max_cycles: int = 24,
 ) -> None:
-    """Continuously run jittered cooldown cycles until 100% of daily caps and tasks are complete."""
+    """Continuously run jittered cooldown cycles until all selected accounts hit 100% daily completion."""
     cooldown_min = float(config.get("cooldown_minutes", 20))
     jitter_min = float(config.get("cooldown_jitter_minutes", 5))
+    account_names = ", ".join(a.name for a in accounts)
     logger.info(
-        "Starting background daemon mode (cooldown=%.1f +/- %.1f min).",
+        "Starting background daemon mode for account(s): [%s] (cooldown=%.1f +/- %.1f min).",
+        account_names,
         cooldown_min,
         jitter_min,
     )
 
+    completed_accounts: set[str] = set()
+    unauthenticated_accounts: set[str] = set()
+
     for cycle in range(1, max_cycles + 1):
-        logger.info("=== Daemon Cycle %d/%d ===", cycle, max_cycles)
-        try:
-            status, sweep = execute_single_cycle(config, headless_override=headless_override)
-        except KeyboardInterrupt:
-            logger.info("Daemon stopped by user (KeyboardInterrupt).")
-            return
-        except Exception as exc:
-            logger.exception("Cycle %d encountered an unexpected error: %s", cycle, exc)
-            status = RewardsStatus(is_authenticated=True, remaining_search_points=1)
-            sweep = DashboardSweepResult()
+        pending_accounts = [
+            a for a in accounts if a.name not in completed_accounts and a.name not in unauthenticated_accounts
+        ]
+        if not pending_accounts:
+            break
 
-        if not status.is_authenticated:
-            logger.error("Stopping daemon because session is not authenticated.")
-            return
+        logger.info(
+            "=== Daemon Cycle %d/%d | Pending accounts: %s ===",
+            cycle,
+            max_cycles,
+            ", ".join(a.name for a in pending_accounts),
+        )
 
-        if _is_daily_complete(status, sweep):
-            logger.info("100%% of daily web-accessible Microsoft Rewards points & tasks are complete!")
-            logger.info(READ_TO_EARN_REMINDER)
+        for idx, account in enumerate(pending_accounts):
+            try:
+                status, sweep = execute_single_cycle(config, account, headless_override=headless_override)
+            except KeyboardInterrupt:
+                logger.info("Daemon stopped by user (KeyboardInterrupt).")
+                return
+            except Exception as exc:
+                logger.exception("[%s] Cycle %d error: %s", account.name, cycle, exc)
+                status = RewardsStatus(is_authenticated=True, remaining_search_points=1)
+                sweep = DashboardSweepResult()
+
+            if not status.is_authenticated:
+                unauthenticated_accounts.add(account.name)
+                logger.error("[%s] Skipping further cycles until signed in with --login.", account.name)
+            elif _is_daily_complete(status, sweep):
+                completed_accounts.add(account.name)
+                logger.info(
+                    "[%s] 100%% of daily web-accessible Microsoft Rewards points & tasks are complete!",
+                    account.name,
+                )
+
+            if idx < len(pending_accounts) - 1:
+                try:
+                    _stagger_between_accounts(config, pending_accounts[idx + 1].name)
+                except KeyboardInterrupt:
+                    logger.info("Daemon interrupted between accounts. Exiting cleanly.")
+                    return
+
+        still_pending = [
+            a for a in accounts if a.name not in completed_accounts and a.name not in unauthenticated_accounts
+        ]
+        if not still_pending:
+            logger.info(
+                "All active accounts finished! Completed: %d/%d (Unauthenticated: %d).",
+                len(completed_accounts),
+                len(accounts),
+                len(unauthenticated_accounts),
+            )
+            if completed_accounts:
+                logger.info(READ_TO_EARN_REMINDER)
             return
 
         sleep_minutes = max(1.0, cooldown_min + random.uniform(-jitter_min, jitter_min))
         logger.info(
-            "Remaining: %d search pts, %d dashboard card(s). Sleeping %.1f minutes before next cycle...",
-            status.remaining_search_points,
-            sweep.incomplete_remaining,
+            "Pending accounts (%s). Sleeping %.1f minutes before next cycle...",
+            ", ".join(a.name for a in still_pending),
             sleep_minutes,
         )
         try:
@@ -242,7 +432,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Full-Point Microsoft Rewards Automation Agent (PH Optimized) — "
             "tracks Member/Silver/Gold tiers, simulates organic Bing searches, "
-            "solves quizzes/polls, and tracks your PHP 500 Puregold Gift Card goal."
+            "solves quizzes/polls, supports multiple profiles, and tracks your "
+            "PHP 500 Puregold Gift Card goal."
         ),
     )
     mode_group = parser.add_mutually_exclusive_group(required=True)
@@ -264,6 +455,22 @@ def build_parser() -> argparse.ArgumentParser:
             "100%% of daily search caps and dashboard tasks are complete."
         ),
     )
+    mode_group.add_argument(
+        "--list-accounts",
+        action="store_true",
+        help="List all accounts configured in config.json and their profile directories.",
+    )
+    parser.add_argument(
+        "--account",
+        type=str,
+        default=None,
+        help="Target a specific named account from config.json (required for --login when multiple accounts exist).",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Run across all enabled accounts configured in config.json sequentially.",
+    )
     parser.add_argument(
         "--config",
         type=Path,
@@ -284,23 +491,38 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging()
     config = load_config(args.config)
+    all_accounts = load_accounts(config)
     headless_override = False if args.headed else None
 
+    if args.list_accounts:
+        print(f"Configured accounts ({len(all_accounts)}):")
+        for acc in all_accounts:
+            state = "enabled" if acc.enabled else "disabled"
+            print(f"  - {acc.name} [{state}] | Goal: {acc.goal_name} ({acc.goal_points:,} pts) | Profile: {acc.profile_dir}")
+        return 0
+
+    try:
+        target_accounts = select_accounts(
+            all_accounts,
+            account_name=args.account,
+            run_all=args.all,
+            for_login=args.login,
+        )
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 2
+
     if args.login:
-        run_login_flow(profile_dir=_resolve_profile_path(config))
+        account = target_accounts[0]
+        logger.info("Starting login flow for account '%s'...", account.name)
+        run_login_flow(profile_dir=account.profile_dir)
         return 0
 
     if args.run:
-        status, sweep = execute_single_cycle(config, headless_override=headless_override)
-        if not status.is_authenticated:
-            return 1
-        if _is_daily_complete(status, sweep):
-            logger.info("All daily tasks and search caps completed!")
-            logger.info(READ_TO_EARN_REMINDER)
-        return 0
+        return run_single_pass(config, target_accounts, headless_override=headless_override)
 
     if args.daemon:
-        run_daemon(config, headless_override=headless_override)
+        run_daemon(config, target_accounts, headless_override=headless_override)
         return 0
 
     return 0

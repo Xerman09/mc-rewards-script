@@ -91,6 +91,52 @@ python src/main.py --run --headed
 
 ---
 
+## Managing Multiple Accounts
+
+You can configure multiple isolated profiles inside `config.json` under the `"accounts"` array. Each account gets its own persistent browser directory (`ms_profile/<name>/`), query deduplication history (`logs/<name>/used_queries.json`), and goal ETA tracker (`logs/<name>/goal_history.json`).
+
+```json
+{
+  "headless": true,
+  "cooldown_minutes": 20,
+  "cooldown_jitter_minutes": 5,
+  "account_delay_min_sec": 30,
+  "account_delay_max_sec": 90,
+  "accounts": [
+    {
+      "name": "main",
+      "profile_dir": "./ms_profile/main",
+      "goal_name": "PHP 500 Puregold Gift Card",
+      "goal_points": 11965
+    },
+    {
+      "name": "account2",
+      "profile_dir": "./ms_profile/account2",
+      "goal_name": "PHP 500 Puregold Gift Card",
+      "goal_points": 11965
+    }
+  ]
+}
+```
+
+1. **List configured accounts:**
+   ```powershell
+   python src/main.py --list-accounts
+   ```
+2. **Sign in to each account once:**
+   ```powershell
+   python src/main.py --account main --login
+   python src/main.py --account account2 --login
+   ```
+3. **Run a single account or all enabled accounts sequentially:**
+   ```powershell
+   python src/main.py --account main --run
+   python src/main.py --all --daemon
+   ```
+   *(Set `"enabled": false` on any account entry to temporarily skip it during `--all` runs.)*
+
+---
+
 ## Configuration (`config.json`)
 
 | Key | Default | Description |
@@ -102,6 +148,7 @@ python src/main.py --run --headed
 | `batch_size_mobile` | `4` | Max mobile-emulated searches per cooldown cycle |
 | `cooldown_minutes` | `20` | Base wait time between daemon cycles |
 | `cooldown_jitter_minutes` | `5` | Random `+/-` jitter applied to each cooldown |
+| `account_delay_min_sec` / `account_delay_max_sec` | `30` / `90` | Random stagger delay between switching accounts |
 | `organic_click_chance` | `0.35` | Probability of clicking and dwelling on a Bing search result |
 | `min_delay_sec` / `max_delay_sec` | `6` / `14` | Random delay range between individual searches |
 | `profile_dir` | `"./ms_profile"` | Directory for persistent browser cookies/session |

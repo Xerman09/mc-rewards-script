@@ -5,11 +5,12 @@ from __future__ import annotations
 import logging
 import random
 import time
+from pathlib import Path
 from typing import Sequence
 
 from playwright.sync_api import Page
 
-from src.topics import get_search_queries, make_followup_query, mark_query_used
+from src.topics import USED_QUERIES_FILE, get_search_queries, make_followup_query, mark_query_used
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +108,7 @@ def _perform_single_search(
     page: Page,
     query: str,
     organic_click_chance: float = 0.35,
+    used_queries_path: Path = USED_QUERIES_FILE,
 ) -> bool:
     """Type and submit one Bing search with human keystroke delays and organic scrolling."""
     try:
@@ -139,7 +141,7 @@ def _perform_single_search(
         if random.random() < organic_click_chance:
             _simulate_organic_click(page)
 
-        mark_query_used(query)
+        mark_query_used(query, path=used_queries_path)
         return True
     except Exception as exc:
         logger.warning("Search failed for query '%s': %s", query, exc)
@@ -159,6 +161,7 @@ def run_search_batch(
     max_delay_sec: float = 14.0,
     mode_label: str = "Desktop",
     queries: Sequence[str] | None = None,
+    used_queries_path: Path = USED_QUERIES_FILE,
 ) -> int:
     """Execute a cooldown-safe batch of organic Bing searches.
 
@@ -167,7 +170,11 @@ def run_search_batch(
     if batch_size <= 0:
         return 0
 
-    query_list = list(queries) if queries is not None else get_search_queries(batch_size)
+    query_list = (
+        list(queries)
+        if queries is not None
+        else get_search_queries(batch_size, used_queries_path=used_queries_path)
+    )
     if not query_list:
         logger.warning("No search queries available for %s batch.", mode_label)
         return 0
@@ -201,7 +208,12 @@ def run_search_batch(
                 current_query,
             )
 
-        if _perform_single_search(page, current_query, organic_click_chance=organic_click_chance):
+        if _perform_single_search(
+            page,
+            current_query,
+            organic_click_chance=organic_click_chance,
+            used_queries_path=used_queries_path,
+        ):
             completed += 1
             last_query = current_query
 

@@ -1,5 +1,9 @@
-# Persistent browser profile & session data
+# Persistent browser profiles & session data
 ms_profile/
+ms_profile*/
+
+# Local extra account configs
+config_*.json
 
 # Logs & runtime state
 logs/
