@@ -7,9 +7,11 @@ import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import time
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -422,11 +424,138 @@ def _find_news_headline_node(
     return None
 
 
-def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
-    """Scroll the Bing app news feed and open real news articles (skipping Ads & Reels)."""
-    if articles_target <= 0:
-        return 0
+def _capture_png_bytes(adb_exe: Path, serial: str) -> bytes:
+    """Capture raw PNG screenshot bytes from Android device via ADB."""
+    flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+    res = subprocess.run(
+        [str(adb_exe), "-s", serial, "exec-out", "screencap", "-p"],
+        capture_output=True,
+        timeout=15,
+        creationflags=flags,
+    )
+    return res.stdout
 
+
+def _count_blue_pill_pixels(png_bytes: bytes) -> int:
+    """Count bright Microsoft-blue pixels in the 'Read to earn' pill area (zero external deps)."""
+    if len(png_bytes) < 33 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        return -1
+    pos = 8
+    width = height = 0
+    bit_depth = color_type = 0
+    idat_chunks: list[bytes] = []
+    while pos + 8 <= len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = png_bytes[pos + 4 : pos + 8]
+        chunk = png_bytes[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR" and len(chunk) >= 13:
+            width, height, bit_depth, color_type = struct.unpack(">IIBB", chunk[:10])
+        elif ctype == b"IDAT":
+            idat_chunks.append(chunk)
+        elif ctype == b"IEND":
+            break
+
+    if not width or not height or bit_depth != 8 or color_type not in (2, 6):
+        return -1
+
+    bpp = 4 if color_type == 6 else 3
+    stride = width * bpp
+    try:
+        raw = zlib.decompress(b"".join(idat_chunks))
+    except Exception:
+        return -1
+
+    # Reconstruct scanlines only up to y_end (bottom of Read-to-earn pill band: 45% of screen)
+    x_start = int(width * 0.70)
+    x_end = int(width * 0.94)
+    y_start = int(height * 0.16)
+    y_end = min(height, int(height * 0.45))
+
+    prev = bytearray(stride)
+    blue_count = 0
+    offset = 0
+    for y in range(y_end):
+        if offset + 1 + stride > len(raw):
+            break
+        ftype = raw[offset]
+        offset += 1
+        row = bytearray(raw[offset : offset + stride])
+        offset += stride
+
+        if ftype == 1:  # Sub
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif ftype == 2:  # Up
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:  # Average
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:  # Paeth
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+
+        if y >= y_start and (y % 2 == 0):
+            for x in range(x_start, x_end, 2):
+                idx = x * bpp
+                r, g, b_val = row[idx], row[idx + 1], row[idx + 2]
+                # Microsoft Rewards incomplete pill blue (#0066CC / #0F6CBD / #1A73E8)
+                if b_val >= 175 and r <= 75 and g <= 155 and (b_val - r) >= 120:
+                    blue_count += 1
+        prev = row
+
+    return blue_count
+
+
+def _check_read_to_earn_incomplete(adb_exe: Path, serial: str) -> bool | None:
+    """Open Rewards tab, scroll to Daily activities, and check if 'Read to earn' still shows the blue pill.
+
+    Returns True if still incomplete (e.g. 18/30), False if completed (30 checkmark), or None if unknown.
+    """
+    _run_adb(adb_exe, ["shell", "am", "force-stop", "com.microsoft.bing"], serial=serial, timeout=10)
+    time.sleep(0.8)
+    _run_adb(
+        adb_exe,
+        ["shell", "monkey", "-p", "com.microsoft.bing", "-c", "android.intent.category.LAUNCHER", "1"],
+        serial=serial,
+        timeout=15,
+    )
+    time.sleep(3.8)
+    if not _tap_matching_node(adb_exe, serial, (r"\bRewards\b", r"Rewards balance", r"Microsoft Rewards")):
+        return None
+    time.sleep(3.5)
+    w, h = _get_screen_size(adb_exe, serial)
+    _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.22), 340)
+    time.sleep(1.5)
+    png = _capture_png_bytes(adb_exe, serial)
+    blue = _count_blue_pill_pixels(png)
+    if blue < 0:
+        return None
+    incomplete = blue >= 1000
+    logger.info(
+        "Read-to-Earn verification check: %s (blue_pill_pixels=%d).",
+        "INCOMPLETE (more articles needed)" if incomplete else "COMPLETE (30/30)",
+        blue,
+    )
+    return incomplete
+
+
+def _read_news_batch(
+    adb_exe: Path,
+    serial: str,
+    count: int,
+    seen_titles: set[str],
+    total_so_far: int,
+) -> int:
+    """Read `count` real news articles on the Bing Home feed, skipping Ads & Reels."""
     for _ in range(3):
         if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
             break
@@ -435,17 +564,15 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
     time.sleep(1.5)
 
     w, h = _get_screen_size(adb_exe, serial)
-    read_count = 0
-    seen_titles: set[str] = set()
-
     # Scroll past the top search bar into the news feed
     _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.25), 320)
     time.sleep(1.0)
 
+    read_this_batch = 0
     scroll_attempts = 0
-    max_scrolls = articles_target * 3
+    max_scrolls = max(count * 3, 8)
 
-    while read_count < articles_target and scroll_attempts < max_scrolls:
+    while read_this_batch < count and scroll_attempts < max_scrolls:
         scroll_attempts += 1
         node = _find_news_headline_node(adb_exe, serial, h, seen_titles)
         if node is None:
@@ -456,27 +583,61 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         title = str(node["text"]).strip()
         seen_titles.add(title.lower())
         logger.info(
-            "[Mobile App Read-to-Earn %d/%d] Opening news: '%s'",
-            read_count + 1,
-            articles_target,
+            "[Mobile App Read-to-Earn #%d] Opening news: '%s'",
+            total_so_far + read_this_batch + 1,
             title[:65],
         )
         _tap(adb_exe, serial, int(node["cx"]), int(node["cy"]))
-        time.sleep(random.uniform(2.0, 2.8))
+        time.sleep(random.uniform(2.8, 3.8))
 
         _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.28), 320)
-        time.sleep(random.uniform(1.2, 1.8))
+        time.sleep(random.uniform(1.4, 2.0))
 
-        read_count += 1
+        read_this_batch += 1
         _back(adb_exe, serial)
+        time.sleep(random.uniform(0.9, 1.3))
+
+        _swipe(adb_exe, serial, w // 2, int(h * 0.76), w // 2, int(h * 0.26), 320)
         time.sleep(random.uniform(0.8, 1.2))
 
-        # Scroll down to load fresh headlines
-        _swipe(adb_exe, serial, w // 2, int(h * 0.76), w // 2, int(h * 0.26), 320)
-        time.sleep(random.uniform(0.7, 1.1))
+    return read_this_batch
 
-    logger.info("Completed %d/%d Read-to-Earn news article reads in Bing Mobile App.", read_count, articles_target)
-    return read_count
+
+def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
+    """Read Bing app news articles and verify Rewards shows Read-to-Earn complete (30/30)."""
+    if articles_target <= 0:
+        return 0
+
+    seen_titles: set[str] = set()
+    total_read = 0
+    max_total_articles = max(articles_target + 12, 22)
+
+    # Check if already complete before reading
+    pre_check = _check_read_to_earn_incomplete(adb_exe, serial)
+    if pre_check is False:
+        logger.info("Read to Earn is already 30/30 complete for today! Skipping news reads.")
+        return 0
+
+    # First batch: if pre-check showed incomplete, read initial batch (or 4 at a time on follow-ups)
+    batch_size = min(articles_target, 6)
+    while total_read < max_total_articles:
+        done = _read_news_batch(adb_exe, serial, batch_size, seen_titles, total_read)
+        total_read += done
+        if done == 0:
+            break
+
+        still_incomplete = _check_read_to_earn_incomplete(adb_exe, serial)
+        if still_incomplete is False:
+            logger.info("Verified Read to Earn is 100%% complete (30/30) after %d article(s)!", total_read)
+            break
+        if still_incomplete is None and total_read >= articles_target:
+            break
+
+        # Read 4 more articles and re-verify
+        batch_size = min(4, max_total_articles - total_read)
+
+    logger.info("Finished Read-to-Earn session (%d article(s) read).", total_read)
+    return total_read
 
 
 def run_mobile_app_tasks(
