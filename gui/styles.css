@@ -626,6 +626,8 @@ input:focus {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  overflow: hidden;
   transition: border-color 0.15s;
 }
 
@@ -777,13 +779,36 @@ input:focus {
 
 .acct-actions {
   display: flex;
+  flex-direction: column;
   gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
 
-.acct-actions .btn { flex: 1; }
-.acct-actions .btn.icon-only { flex: 0 0 auto; padding: 5px 8px; }
+.acct-actions-row {
+  display: grid;
+  gap: 5px;
+}
+
+.acct-actions-row.primary-row {
+  grid-template-columns: 1fr 1fr;
+}
+
+.acct-actions-row.util-row {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.acct-actions-row.util-row .btn {
+  padding: 4px 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+}
+
+.acct-actions-row .btn.danger-ghost:hover:not(:disabled) {
+  color: var(--red);
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.1);
+}
 
 .empty-state {
   padding: 36px 16px;

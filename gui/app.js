@@ -293,13 +293,17 @@ function cardHtml(a, busy) {
     </div>
 
     <div class="acct-actions">
-      <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
-      <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
-      <button class="btn ghost sm" data-act="rename" ${busy ? "disabled" : ""}>RENAME</button>
-      <button class="btn ghost sm" data-act="ref" ${busy ? "disabled" : ""} title="Tag as referred by another account">REF</button>
-      <button class="btn ghost sm" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "MUTE" : "ENABLE"}</button>
-      <button class="btn ghost sm" data-act="goal">GOAL</button>
-      <button class="btn ghost sm icon-only" data-act="remove" ${busy ? "disabled" : ""} title="Remove profile from config">DEL</button>
+      <div class="acct-actions-row primary-row">
+        <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
+        <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
+      </div>
+      <div class="acct-actions-row util-row">
+        <button class="btn ghost sm" data-act="rename" ${busy ? "disabled" : ""}>RENAME</button>
+        <button class="btn ghost sm" data-act="ref" ${busy ? "disabled" : ""} title="Tag as referred by another account">REF</button>
+        <button class="btn ghost sm" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "MUTE" : "ON"}</button>
+        <button class="btn ghost sm" data-act="goal">GOAL</button>
+        <button class="btn ghost sm danger-ghost" data-act="remove" ${busy ? "disabled" : ""} title="Remove profile from config">DEL</button>
+      </div>
     </div>
   </article>`;
 }
