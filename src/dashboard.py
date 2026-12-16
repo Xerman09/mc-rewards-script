@@ -162,40 +162,96 @@ def _sweep_card_group(
 
 
 def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
-    """Detect and click through multi-step punch card links if available."""
+    """Detect and click through multi-step punch card / 2026 Quest links if available."""
     completed = 0
     try:
-        punch_links = page.locator("a[href*='punchcard'], a[href*='dashboard/ENPH_punchcard']")
+        punch_links = page.locator("a[href*='punchcard'], a[href*='/earn/quest/']")
         hrefs: list[str] = []
-        for i in range(min(punch_links.count(), 5)):
+        for i in range(min(punch_links.count(), 8)):
             href = punch_links.nth(i).get_attribute("href")
             if href and href not in hrefs:
                 hrefs.append(href)
 
         for href in hrefs:
             full_url = href if href.startswith("http") else f"https://rewards.bing.com{href}"
-            logger.info("Checking punch card: %s", full_url)
+            logger.info("Checking quest/punch card: %s", full_url)
             tab = page.context.new_page()
             try:
                 tab.goto(full_url, wait_until="domcontentloaded", timeout=20000)
-                time.sleep(random.uniform(1.5, 2.5))
-                step_buttons = tab.locator("a.offer-cta, button.offer-cta, .punchcard-row a")
-                step_count = min(step_buttons.count(), 6)
-                for j in range(step_count):
-                    btn = step_buttons.nth(j)
-                    try:
-                        if btn.is_visible(timeout=500):
-                            btn.click(timeout=4000)
-                            time.sleep(random.uniform(3.0, 5.0))
-                            # Close any child tab opened by punch card step
-                            while len(page.context.pages) > 2:
-                                child = page.context.pages[-1]
-                                solve_activity(child, llm_api_key=llm_api_key)
-                                time.sleep(random.uniform(3.0, 5.0))
-                                child.close()
-                            completed += 1
-                    except Exception:
+                try:
+                    tab.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:
+                    pass
+                time.sleep(random.uniform(1.2, 2.0))
+
+                # Tag 2026 Quest task links (Bing search/RewardsDO links or Explore/Activate CTAs)
+                # plus legacy punch card CTAs, excluding header/footer chrome links.
+                tasks = tab.evaluate(
+                    r"""() => {
+                        const out = [];
+                        const seen = new Set();
+                        let idx = 0;
+                        const els = Array.from(document.querySelectorAll('a[href], button'));
+                        for (const el of els) {
+                            el.removeAttribute('data-mc-quest');
+                            if (el.offsetParent === null) continue;
+                            const href = el.getAttribute('href') || '';
+                            const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                            const lower = text.toLowerCase();
+                            const hlow = href.toLowerCase();
+                            if (!text || lower === 'bing' || lower === 'english') continue;
+                            if (hlow.includes('rwgbopen=1') || hlow.includes('/account/general') || hlow.includes('privacy') || hlow.includes('terms')) continue;
+                            if (lower.includes('completed') || lower.includes('locked')) continue;
+
+                            const isRewardLink = hlow.includes('publ=rewardsdo') || hlow.includes('bing.com/search');
+                            const isLegacyCta = el.matches('a.offer-cta, button.offer-cta, .punchcard-row a');
+                            const isActionBtn = /^(explore now|activate|start quest|claim)$/i.test(lower);
+                            if (!isRewardLink && !isLegacyCta && !isActionBtn) continue;
+
+                            const key = href || text;
+                            if (seen.has(key)) continue;
+                            seen.add(key);
+                            el.setAttribute('data-mc-quest', String(idx));
+                            out.push({ idx: String(idx), text: text.slice(0, 70) });
+                            idx++;
+                        }
+                        return out;
+                    }"""
+                )
+
+                for item in tasks[:6]:
+                    idx = item["idx"]
+                    label = item["text"]
+                    btn = tab.locator(f"[data-mc-quest='{idx}']").first
+                    if btn.count() == 0:
                         continue
+                    try:
+                        logger.info("Clicking quest task: %s", label)
+                        btn.scroll_into_view_if_needed(timeout=3000)
+                        pages_before = list(page.context.pages)
+                        child = None
+                        try:
+                            with page.context.expect_page(timeout=6000) as child_info:
+                                btn.click(timeout=5000)
+                            child = child_info.value
+                        except Exception:
+                            new_pages = [p for p in page.context.pages if p not in pages_before]
+                            child = new_pages[-1] if new_pages else None
+
+                        if child is not None:
+                            solve_activity(child, llm_api_key=llm_api_key)
+                            time.sleep(random.uniform(4.5, 7.0))
+                            try:
+                                child.close()
+                            except Exception:
+                                pass
+                        else:
+                            time.sleep(random.uniform(3.5, 5.5))
+                            if full_url not in (tab.url or ""):
+                                tab.goto(full_url, wait_until="domcontentloaded", timeout=20000)
+                        completed += 1
+                    except Exception as exc:
+                        logger.debug("Quest task '%s' skipped: %s", label, exc)
             except Exception as exc:
                 logger.debug("Punch card error on %s: %s", full_url, exc)
             finally:
