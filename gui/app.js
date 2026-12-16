@@ -283,6 +283,7 @@ function cardHtml(a, busy) {
     <div class="acct-actions">
       <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
       <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
+      <button class="btn ghost sm" data-act="rename" ${busy ? "disabled" : ""}>RENAME</button>
       <button class="btn ghost sm" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "MUTE" : "ENABLE"}</button>
       <button class="btn ghost sm" data-act="goal">GOAL</button>
       <button class="btn ghost sm icon-only" data-act="remove" ${busy ? "disabled" : ""} title="Remove profile from config">DEL</button>
@@ -408,7 +409,13 @@ function bind() {
     const actName = btn.dataset.act;
     if (actName === "login") act(() => api("/api/login/start", { name }), `AUTH BROWSER OPENED FOR ${name}`);
     else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `RUN DISPATCHED: ${name}`);
-    else if (actName === "toggle") act(() => api("/api/accounts/toggle", { name }));
+    else if (actName === "rename") {
+      const next = prompt(`Rename profile "${name}" to:`, name);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed || trimmed === name) return;
+      act(() => api("/api/accounts/rename", { old_name: name, new_name: trimmed }), `RENAMED '${name}' -> '${trimmed}'`);
+    } else if (actName === "toggle") act(() => api("/api/accounts/toggle", { name }));
     else if (actName === "remove") {
       if (confirm(`Remove "${name}" from config.json?\n(Browser profile folder on disk will be kept.)`))
         act(() => api("/api/accounts/remove", { name }), `PROFILE '${name}' REMOVED`);

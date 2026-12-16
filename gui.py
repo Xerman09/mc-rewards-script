@@ -316,6 +316,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         handlers = {
             "/api/accounts/add": self._add_account,
+            "/api/accounts/rename": self._rename_account,
             "/api/accounts/remove": self._remove_account,
             "/api/accounts/toggle": self._toggle_account,
             "/api/accounts/goal": self._update_goal,
@@ -376,6 +377,50 @@ class Handler(BaseHTTPRequestHandler):
             )
             write_config(config)
         manager.add_log(f"[GUI] Added account '{name}'.")
+        self._json({"ok": True})
+
+    def _rename_account(self, body: dict[str, Any]) -> None:
+        if manager.job_running() or manager.login_running():
+            return self._error("Stop the current job/sign-in before renaming a profile.", 409)
+        old_name = str(body.get("old_name", "")).strip()
+        new_name = str(body.get("new_name", "")).strip()
+        if not old_name or not new_name:
+            return self._error("Both old and new profile names are required.")
+        if not re.fullmatch(r"[A-Za-z0-9 _.\-@+]{1,80}", new_name):
+            return self._error("Use 1-80 letters, numbers, spaces, or _ . - @ +")
+
+        with _config_lock:
+            config = read_config()
+            accounts = get_accounts(config)
+            target = None
+            for acc in accounts:
+                if str(acc.get("name", "")).lower() == old_name.lower():
+                    target = acc
+                    break
+            if target is None:
+                return self._error("Account not found.", 404)
+
+            if old_name.lower() != new_name.lower() and any(
+                str(a.get("name", "")).lower() == new_name.lower() for a in accounts
+            ):
+                return self._error(f"Account '{new_name}' already exists.")
+
+            # Preserve existing profile_dir so saved login cookies remain intact
+            if not target.get("profile_dir"):
+                target["profile_dir"] = f"./ms_profile/{sanitize_name(old_name)}"
+            target["name"] = new_name
+            write_config(config)
+
+        # Migrate logs/<old> -> logs/<new> so status & goal history stay attached
+        old_log_dir = LOGS_DIR / sanitize_name(old_name)
+        new_log_dir = LOGS_DIR / sanitize_name(new_name)
+        if old_log_dir != new_log_dir and old_log_dir.exists() and not new_log_dir.exists():
+            try:
+                old_log_dir.rename(new_log_dir)
+            except Exception as exc:
+                manager.add_log(f"[GUI] Note: could not move log folder ({exc}).")
+
+        manager.add_log(f"[GUI] Renamed profile '{old_name}' -> '{new_name}'.")
         self._json({"ok": True})
 
     def _remove_account(self, body: dict[str, Any]) -> None:
