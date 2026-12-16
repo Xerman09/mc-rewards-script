@@ -397,6 +397,24 @@ function openSettings() {
 }
 const closeSettings = () => $("#settings-modal").classList.add("hidden");
 
+function openRefModal(name) {
+  const acc = state.accounts.find((a) => a.name === name);
+  const others = state.accounts.map((a) => a.name).filter((n) => n !== name);
+  const sel = $("#ref-by-select");
+  sel.innerHTML =
+    `<option value="">-- NONE (REMOVE REFERRAL TAG) --</option>` +
+    others.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  if (acc && acc.referred_by && !others.includes(acc.referred_by)) {
+    sel.innerHTML += `<option value="${esc(acc.referred_by)}">${esc(acc.referred_by)}</option>`;
+  }
+  sel.value = acc && acc.referred_by ? acc.referred_by : "";
+  $("#ref-account-name").value = name;
+  $("#ref-title").textContent = `REFERRAL LINK // ${name.toUpperCase()}`;
+  $("#ref-daily-target").value = acc ? acc.referral_daily_searches || 20 : 20;
+  $("#ref-modal").classList.remove("hidden");
+}
+const closeRefModal = () => $("#ref-modal").classList.add("hidden");
+
 // ---------------------------------------------------------------- events
 function bind() {
   $("#btn-run").addEventListener("click", () =>
@@ -433,28 +451,7 @@ function bind() {
       if (!trimmed || trimmed === name) return;
       act(() => api("/api/accounts/rename", { old_name: name, new_name: trimmed }), `RENAMED '${name}' -> '${trimmed}'`);
     } else if (actName === "ref") {
-      const acc = state.accounts.find((a) => a.name === name);
-      const others = state.accounts.map((a) => a.name).filter((n) => n !== name);
-      const hint = others.length ? ` (e.g. ${others.join(", ")})` : "";
-      const refBy = prompt(
-        `Referred by which account?${hint}\nLeave blank to remove referral tag:`,
-        acc ? acc.referred_by || "" : ""
-      );
-      if (refBy === null) return;
-      const trimmedRef = refBy.trim();
-      let target = acc ? acc.referral_daily_searches : 20;
-      if (trimmedRef) {
-        const rawTarget = prompt(
-          `Daily searches for '${name}' to max out '${trimmedRef}' referral reward:`,
-          String(target || 20)
-        );
-        if (rawTarget === null) return;
-        target = rawTarget;
-      }
-      act(
-        () => api("/api/accounts/referral", { name, referred_by: trimmedRef, referral_daily_searches: target }),
-        trimmedRef ? `TAGGED '${name}' -> REF BY '${trimmedRef}'` : `CLEARED REFERRAL TAG ON '${name}'`
-      );
+      openRefModal(name);
     } else if (actName === "toggle") act(() => api("/api/accounts/toggle", { name }));
     else if (actName === "remove") {
       if (confirm(`Remove "${name}" from config.json?\n(Browser profile folder on disk will be kept.)`))
@@ -475,7 +472,24 @@ function bind() {
   $("#btn-close-settings").addEventListener("click", closeSettings);
   $("#btn-cancel-settings").addEventListener("click", closeSettings);
   $("#settings-modal").addEventListener("click", (e) => { if (e.target.id === "settings-modal") closeSettings(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
+  $("#btn-close-ref").addEventListener("click", closeRefModal);
+  $("#btn-cancel-ref").addEventListener("click", closeRefModal);
+  $("#ref-modal").addEventListener("click", (e) => { if (e.target.id === "ref-modal") closeRefModal(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSettings(); closeRefModal(); } });
+
+  $("#ref-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = $("#ref-account-name").value;
+    const referred_by = $("#ref-by-select").value;
+    const referral_daily_searches = $("#ref-daily-target").value;
+    act(
+      async () => {
+        await api("/api/accounts/referral", { name, referred_by, referral_daily_searches });
+        closeRefModal();
+      },
+      referred_by ? `TAGGED '${name}' -> REF BY '${referred_by}'` : `CLEARED REFERRAL TAG ON '${name}'`
+    );
+  });
 
   $("#settings-form").addEventListener("submit", (e) => {
     e.preventDefault();

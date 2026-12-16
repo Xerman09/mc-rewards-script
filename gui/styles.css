@@ -934,6 +934,10 @@ input:focus {
   border-color: var(--border-hi);
 }
 
+.modal-card.compact {
+  width: min(440px, 94vw);
+}
+
 .settings-body {
   padding: 14px 16px 16px;
   display: flex;

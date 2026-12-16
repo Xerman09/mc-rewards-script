@@ -320,6 +320,35 @@
     </div>
   </div>
 
+  <!-- Referral Modal -->
+  <div id="ref-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ref-title">
+    <div class="modal-card compact panel">
+      <div class="panel-header modal-head">
+        <span class="panel-title" id="ref-title">REFERRAL LINK // PROFILE</span>
+        <button class="icon-btn" id="btn-close-ref" type="button" aria-label="Close">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" /></svg>
+        </button>
+      </div>
+      <form id="ref-form" class="settings-body">
+        <input type="hidden" id="ref-account-name" />
+        <div class="cfg-grid">
+          <label class="full">
+            <span>REFERRED BY (REGISTERED ACCOUNT)</span>
+            <select id="ref-by-select"></select>
+          </label>
+          <label class="full">
+            <span>DAILY REFERRAL SEARCH QUOTA</span>
+            <input id="ref-daily-target" type="number" min="0" max="200" value="20" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="btn-cancel-ref">CANCEL</button>
+          <button type="submit" class="btn primary" id="btn-save-ref">SAVE REFERRAL</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status"></div>
   <script src="/static/app.js"></script>
 </body>
