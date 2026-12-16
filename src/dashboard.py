@@ -362,11 +362,21 @@ def _click_tagged_offer_cards(
         try:
             try:
                 with context.expect_page(timeout=8000) as new_page_info:
-                    card.click(timeout=6000)
+                    card.click(timeout=5000)
                 tab = new_page_info.value
-            except Exception:
+            except Exception as click_exc:
                 new_pages = [p for p in context.pages if p not in pages_before]
-                tab = new_pages[-1] if new_pages else None
+                if new_pages:
+                    tab = new_pages[-1]
+                else:
+                    logger.debug("%s normal click failed (%s); retrying with force=True", group_label, click_exc)
+                    try:
+                        with context.expect_page(timeout=8000) as new_page_info:
+                            card.click(force=True, timeout=5000)
+                        tab = new_page_info.value
+                    except Exception:
+                        new_pages = [p for p in context.pages if p not in pages_before]
+                        tab = new_pages[-1] if new_pages else None
 
             if tab is not None:
                 outcome = solve_activity(tab, llm_api_key=llm_api_key)
@@ -453,12 +463,14 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
 
     result = DashboardSweepResult()
 
-    # 0. Claim any 'Ready to claim' points and expand +5 bonus sections on /dashboard
+    # 0. Claim any 'Ready to claim' points on /dashboard
     result.level_up_completed += _claim_ready_points(page)
-    result.level_up_completed += _sweep_dashboard_plus_sections(page)
 
-    # 1. Redesigned 2026 Daily Set (+10 x 3, protects Daily Set Streak & 12-stamp puzzle)
+    # 1. Redesigned 2026 Daily Set (+10 x 3) FIRST before expanding other sections
     result.daily_set_completed += _sweep_redesigned_daily_set(page, llm_api_key=llm_api_key)
+
+    # 1a. Expand any remaining +5 dashboard onboarding/progress sections
+    result.level_up_completed += _sweep_dashboard_plus_sections(page)
 
     # 1b. Classic Daily Set & Streak Protection (prioritize first 3 Daily Set cards)
     daily_set_cards = page.locator("#daily-sets mee-card, mee-card-group#daily-sets mee-card")
