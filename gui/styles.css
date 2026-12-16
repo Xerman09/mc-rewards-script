@@ -681,6 +681,27 @@ input:focus {
 .tag.bad { color: var(--red); border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); }
 .tag.tier-gold { color: var(--amber); border-color: rgba(245, 158, 11, 0.5); }
 .tag.tier-silver { color: #cbd5e1; border-color: rgba(203, 213, 225, 0.4); }
+.tag.ref { color: var(--cyan); border-color: rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.08); }
+
+.ref-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 2px;
+  background: rgba(56, 189, 248, 0.06);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--cyan);
+  letter-spacing: 0.05em;
+}
+
+.ref-strip.met {
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: var(--green);
+}
 
 .telem-row {
   display: grid;

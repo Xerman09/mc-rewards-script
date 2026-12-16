@@ -238,7 +238,17 @@ function cardHtml(a, busy) {
 
   const tier = s ? s.tier : null;
   const tierTag = tier ? `<span class="tag tier-${tier.toLowerCase()}">${esc(tier)}</span>` : "";
+  const refTag = a.referred_by ? `<span class="tag ref" title="Referred by ${esc(a.referred_by)}">REF → ${esc(a.referred_by)}</span>` : "";
   const disTag = a.enabled ? "" : `<span class="tag">MUTED</span>`;
+
+  const refDone = Number(a.referral_searches_today) || 0;
+  const refTarget = Number(a.referral_daily_searches) || 0;
+  const refStrip = a.referred_by
+    ? `<div class="ref-strip ${refTarget > 0 && refDone >= refTarget ? "met" : ""}">
+         <span>REFERRAL QUOTA (${esc(a.referred_by)})</span>
+         <span>${refDone} / ${refTarget} SEARCHES</span>
+       </div>`
+    : "";
 
   const totalPts = s ? s.total_points : 0;
   const goal = a.goal_points || 1;
@@ -259,8 +269,10 @@ function cardHtml(a, busy) {
         <span class="led ${ledClass}"></span>
         <span class="acct-name" title="${name}">${name}</span>
       </div>
-      <div class="tag-row">${authTag}${tierTag}${disTag}</div>
+      <div class="tag-row">${authTag}${tierTag}${refTag}${disTag}</div>
     </div>
+
+    ${refStrip}
 
     <div class="telem-row">
       <div class="telem-cell"><span>BALANCE</span><b>${s ? fmt(totalPts) : "--"}</b></div>
@@ -284,6 +296,7 @@ function cardHtml(a, busy) {
       <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
       <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
       <button class="btn ghost sm" data-act="rename" ${busy ? "disabled" : ""}>RENAME</button>
+      <button class="btn ghost sm" data-act="ref" ${busy ? "disabled" : ""} title="Tag as referred by another account">REF</button>
       <button class="btn ghost sm" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "MUTE" : "ENABLE"}</button>
       <button class="btn ghost sm" data-act="goal">GOAL</button>
       <button class="btn ghost sm icon-only" data-act="remove" ${busy ? "disabled" : ""} title="Remove profile from config">DEL</button>
@@ -415,6 +428,29 @@ function bind() {
       const trimmed = next.trim();
       if (!trimmed || trimmed === name) return;
       act(() => api("/api/accounts/rename", { old_name: name, new_name: trimmed }), `RENAMED '${name}' -> '${trimmed}'`);
+    } else if (actName === "ref") {
+      const acc = state.accounts.find((a) => a.name === name);
+      const others = state.accounts.map((a) => a.name).filter((n) => n !== name);
+      const hint = others.length ? ` (e.g. ${others.join(", ")})` : "";
+      const refBy = prompt(
+        `Referred by which account?${hint}\nLeave blank to remove referral tag:`,
+        acc ? acc.referred_by || "" : ""
+      );
+      if (refBy === null) return;
+      const trimmedRef = refBy.trim();
+      let target = acc ? acc.referral_daily_searches : 20;
+      if (trimmedRef) {
+        const rawTarget = prompt(
+          `Daily searches for '${name}' to max out '${trimmedRef}' referral reward:`,
+          String(target || 20)
+        );
+        if (rawTarget === null) return;
+        target = rawTarget;
+      }
+      act(
+        () => api("/api/accounts/referral", { name, referred_by: trimmedRef, referral_daily_searches: target }),
+        trimmedRef ? `TAGGED '${name}' -> REF BY '${trimmedRef}'` : `CLEARED REFERRAL TAG ON '${name}'`
+      );
     } else if (actName === "toggle") act(() => api("/api/accounts/toggle", { name }));
     else if (actName === "remove") {
       if (confirm(`Remove "${name}" from config.json?\n(Browser profile folder on disk will be kept.)`))

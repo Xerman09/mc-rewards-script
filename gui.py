@@ -45,6 +45,7 @@ SETTINGS_KEYS = {
     "goal_points": int,
     "batch_size_desktop": int,
     "batch_size_mobile": int,
+    "referral_daily_searches": int,
     "cooldown_minutes": float,
     "cooldown_jitter_minutes": float,
     "account_delay_min_sec": float,
@@ -105,6 +106,21 @@ def read_account_status(name: str) -> dict[str, Any] | None:
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
+
+
+def read_daily_searches_today(name: str) -> int:
+    from datetime import date
+
+    path = LOGS_DIR / sanitize_name(name) / "daily_searches.json"
+    if not path.exists():
+        return 0
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("date") == date.today().isoformat():
+            return max(0, int(data.get("completed_searches", 0)))
+    except Exception:
+        pass
+    return 0
 
 
 # --------------------------------------------------------------------------- #
@@ -320,6 +336,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/accounts/remove": self._remove_account,
             "/api/accounts/toggle": self._toggle_account,
             "/api/accounts/goal": self._update_goal,
+            "/api/accounts/referral": self._update_referral,
             "/api/settings": self._save_settings,
             "/api/run": self._start_job,
             "/api/stop": self._stop_job,
@@ -350,6 +367,11 @@ class Handler(BaseHTTPRequestHandler):
                     "enabled": bool(acc.get("enabled", True)),
                     "goal_name": acc.get("goal_name", config.get("goal_name", "")),
                     "goal_points": int(acc.get("goal_points", config.get("goal_points", 11965))),
+                    "referred_by": str(acc.get("referred_by", "") or "").strip(),
+                    "referral_daily_searches": int(
+                        acc.get("referral_daily_searches", config.get("referral_daily_searches", 20))
+                    ),
+                    "referral_searches_today": read_daily_searches_today(name),
                     "has_profile": (profile_path / "Default").exists(),
                     "status": read_account_status(name),
                 }
@@ -461,6 +483,34 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get("goal_name"):
                         acc["goal_name"] = str(body["goal_name"])[:80]
                     write_config(config)
+                    return self._json({"ok": True})
+        self._error("Account not found.", 404)
+
+    def _update_referral(self, body: dict[str, Any]) -> None:
+        name = str(body.get("name", "")).strip()
+        referred_by = str(body.get("referred_by", "") or "").strip()
+        if referred_by and referred_by.lower() == name.lower():
+            return self._error("An account cannot be referred by itself.")
+        raw_target = body.get("referral_daily_searches")
+        with _config_lock:
+            config = read_config()
+            default_target = int(config.get("referral_daily_searches", 20))
+            try:
+                target = int(raw_target) if raw_target not in (None, "") else default_target
+            except (TypeError, ValueError):
+                return self._error("Daily referral searches must be a number.")
+            for acc in get_accounts(config):
+                if str(acc.get("name", "")).lower() == name.lower():
+                    acc["referred_by"] = referred_by
+                    acc["referral_daily_searches"] = max(0, min(target, 200))
+                    write_config(config)
+                    if referred_by:
+                        manager.add_log(
+                            f"[GUI] Tagged '{name}' as referred by '{referred_by}' "
+                            f"({acc['referral_daily_searches']} searches/day)."
+                        )
+                    else:
+                        manager.add_log(f"[GUI] Cleared referral tag on '{name}'.")
                     return self._json({"ok": True})
         self._error("Account not found.", 404)
 

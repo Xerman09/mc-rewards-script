@@ -10,6 +10,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass
+from datetime import date
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "goal_points": 11965,
     "batch_size_desktop": 4,
     "batch_size_mobile": 4,
+    "referral_daily_searches": 20,
     "cooldown_minutes": 20,
     "cooldown_jitter_minutes": 5,
     "account_delay_min_sec": 30,
@@ -76,6 +78,12 @@ class AccountProfile:
     enabled: bool = True
     bluestacks_instance: str = "Pie64"
     bluestacks_adb_port: int = 5555
+    referred_by: str = ""
+    referral_daily_searches: int = 20
+
+    @property
+    def daily_searches_path(self) -> Path:
+        return self.goal_history_path.parent / "daily_searches.json"
 
 
 def _sanitize_name(name: str) -> str:
@@ -140,6 +148,7 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
     default_llm_key = str(config.get("llm_api_key", "") or "")
     default_bs_instance = str(config.get("bluestacks_instance", "Pie64"))
     default_bs_port = int(config.get("bluestacks_adb_port", 5555))
+    default_ref_searches = int(config.get("referral_daily_searches", DEFAULT_CONFIG["referral_daily_searches"]))
     base_profile_dir = _resolve_path(config.get("profile_dir", "./ms_profile"))
 
     profiles: list[AccountProfile] = []
@@ -164,6 +173,8 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
                     enabled=bool(item.get("enabled", True)),
                     bluestacks_instance=str(item.get("bluestacks_instance", default_bs_instance)),
                     bluestacks_adb_port=int(item.get("bluestacks_adb_port", default_bs_port)),
+                    referred_by=str(item.get("referred_by", "") or "").strip(),
+                    referral_daily_searches=int(item.get("referral_daily_searches", default_ref_searches)),
                 )
             )
     else:
@@ -180,6 +191,8 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
                 enabled=True,
                 bluestacks_instance=default_bs_instance,
                 bluestacks_adb_port=default_bs_port,
+                referred_by="",
+                referral_daily_searches=default_ref_searches,
             )
         )
 
@@ -217,6 +230,37 @@ def select_accounts(
     if run_all or len(enabled_accounts) >= 1:
         return enabled_accounts
     return enabled_accounts
+
+
+def get_daily_searches_done(account: AccountProfile) -> int:
+    """Return how many searches this account has completed today (resets daily)."""
+    path = account.daily_searches_path
+    today_str = date.today().isoformat()
+    if not path.exists():
+        return 0
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("date") == today_str:
+            return max(0, int(data.get("completed_searches", 0)))
+    except Exception:
+        pass
+    return 0
+
+
+def record_daily_searches(account: AccountProfile, delta: int) -> int:
+    """Increment today's search counter for this account and persist to disk."""
+    current = get_daily_searches_done(account)
+    updated = current + max(0, int(delta))
+    path = account.daily_searches_path
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"date": date.today().isoformat(), "completed_searches": updated}, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.debug("Could not write daily searches for %s: %s", account.name, exc)
+    return updated
 
 
 def write_account_status(account: AccountProfile, data: dict[str, Any]) -> None:
@@ -274,14 +318,29 @@ def execute_single_cycle(
         # Sweep Daily Set, Level-Up tasks, More Activities, and Punch Cards
         sweep_result = sweep_dashboard(page, llm_api_key=account.llm_api_key)
 
+        # Check referral daily search target if this account is tagged as referred
+        searches_done_today = get_daily_searches_done(account)
+        ref_remaining = 0
+        if account.referred_by and account.referral_daily_searches > 0:
+            ref_remaining = max(0, account.referral_daily_searches - searches_done_today)
+            logger.info(
+                "[%s] Referral tag active (referred by '%s') | Daily referral searches: %d/%d (remaining: %d)",
+                account.name,
+                account.referred_by,
+                searches_done_today,
+                account.referral_daily_searches,
+                ref_remaining,
+            )
+
         # Determine how many desktop vs. mobile searches to run in this cycle
         if before_status.mobile_search_max > 0:
-            # Separate PC + Mobile caps
-            desktop_count = min(desktop_batch_limit, before_status.searches_remaining_desktop)
+            # Separate PC + Mobile caps (extend with referral searches if needed)
+            desktop_needed = max(before_status.searches_remaining_desktop, ref_remaining)
+            desktop_count = min(desktop_batch_limit, desktop_needed)
             mobile_count = min(mobile_batch_limit, before_status.searches_remaining_mobile) if use_mobile else 0
         else:
-            # Combined PH search cap: split remaining searches between Edge Desktop & Edge Mobile
-            total_needed = before_status.searches_remaining_total
+            # Combined PH search cap: honor the higher of own cap or referral daily search target
+            total_needed = max(before_status.searches_remaining_total, ref_remaining)
             if use_mobile and mobile_batch_limit > 0 and total_needed > 1:
                 desktop_target = (total_needed + 1) // 2
                 desktop_count = min(desktop_batch_limit, desktop_target)
@@ -292,7 +351,7 @@ def execute_single_cycle(
                 mobile_count = 0
 
         if desktop_count > 0:
-            run_search_batch(
+            done_desktop = run_search_batch(
                 page,
                 batch_size=desktop_count,
                 organic_click_chance=organic_chance,
@@ -301,6 +360,7 @@ def execute_single_cycle(
                 mode_label=f"{account.name}/Desktop",
                 used_queries_path=account.used_queries_path,
             )
+            record_daily_searches(account, done_desktop)
         else:
             logger.info("[%s] Desktop search cap already reached for today.", account.name)
 
@@ -308,7 +368,7 @@ def execute_single_cycle(
     if mobile_count > 0:
         with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=True) as mob_context:
             mob_page = get_or_create_page(mob_context)
-            run_search_batch(
+            done_mobile = run_search_batch(
                 mob_page,
                 batch_size=mobile_count,
                 organic_click_chance=organic_chance,
@@ -317,6 +377,7 @@ def execute_single_cycle(
                 mode_label=f"{account.name}/Mobile",
                 used_queries_path=account.used_queries_path,
             )
+            record_daily_searches(account, done_mobile)
 
     # Phase 2b: Optional Android ADB Bing Mobile App (Real Phone USB/Wi-Fi or BlueStacks 5)
     if bool(config.get("enable_bluestacks_mobile_app", False)):
@@ -343,13 +404,24 @@ def execute_single_cycle(
             account_name=account.name,
         )
         summary["authenticated"] = after_status.is_authenticated
+        summary["referral_searches_done"] = get_daily_searches_done(account)
+        summary["referral_searches_target"] = account.referral_daily_searches if account.referred_by else 0
         write_account_status(account, summary)
 
     return after_status, sweep_result
 
 
-def _is_daily_complete(status: RewardsStatus, sweep: DashboardSweepResult) -> bool:
-    return status.remaining_search_points <= 0 and sweep.incomplete_remaining == 0
+def _is_daily_complete(
+    status: RewardsStatus,
+    sweep: DashboardSweepResult,
+    account: AccountProfile | None = None,
+) -> bool:
+    if status.remaining_search_points > 0 or sweep.incomplete_remaining != 0:
+        return False
+    if account is not None and account.referred_by and account.referral_daily_searches > 0:
+        if get_daily_searches_done(account) < account.referral_daily_searches:
+            return False
+    return True
 
 
 def _stagger_between_accounts(config: dict[str, Any], next_account_name: str) -> None:
@@ -375,7 +447,7 @@ def run_single_pass(
         if not status.is_authenticated:
             any_unauthenticated = True
             all_done = False
-        elif not _is_daily_complete(status, sweep):
+        elif not _is_daily_complete(status, sweep, account):
             all_done = False
         else:
             logger.info("[%s] All daily tasks and search caps completed!", account.name)
@@ -437,7 +509,7 @@ def run_daemon(
             if not status.is_authenticated:
                 unauthenticated_accounts.add(account.name)
                 logger.error("[%s] Skipping further cycles until signed in with --login.", account.name)
-            elif _is_daily_complete(status, sweep):
+            elif _is_daily_complete(status, sweep, account):
                 completed_accounts.add(account.name)
                 logger.info(
                     "[%s] 100%% of daily web-accessible Microsoft Rewards points & tasks are complete!",
