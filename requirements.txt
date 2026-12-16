@@ -1,0 +1,6 @@
+playwright>=1.40.0
+requests>=2.31.0
+
+# Optional AI quiz helpers (install if using llm_api_key in config.json):
+# google-genai>=1.0.0
+# openai>=1.0.0

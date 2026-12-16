@@ -1,0 +1,14 @@
+{
+  "headless": true,
+  "goal_name": "PHP 500 Puregold Gift Card",
+  "goal_points": 11965,
+  "batch_size_desktop": 4,
+  "batch_size_mobile": 4,
+  "cooldown_minutes": 20,
+  "cooldown_jitter_minutes": 5,
+  "organic_click_chance": 0.35,
+  "min_delay_sec": 6,
+  "max_delay_sec": 14,
+  "profile_dir": "./ms_profile",
+  "llm_api_key": ""
+}
