@@ -26,7 +26,7 @@ EDGE_MOBILE_USER_AGENT = (
 DESKTOP_VIEWPORT = {"width": 1366, "height": 768}
 MOBILE_VIEWPORT = {"width": 412, "height": 915}
 
-REWARDS_HOME_URL = "https://rewards.bing.com/"
+REWARDS_HOME_URL = "https://rewards.bing.com/dashboard"
 
 STEALTH_INIT_SCRIPT = """
 Object.defineProperty(navigator, 'webdriver', {
@@ -112,8 +112,15 @@ def run_login_flow(profile_dir: str | Path = "./ms_profile") -> None:
         print("\n" + "=" * 68)
         print("Microsoft Rewards Interactive Login")
         print("1. Complete sign-in (including 2FA / Passkeys) in the browser window.")
-        print("2. Wait until your Microsoft Rewards dashboard is visible.")
-        print("3. Return here and press [Enter] to save the session and exit.")
+        print("2. Click 'Yes' when asked 'Stay signed in?' so the session persists.")
+        print("3. Wait until your Microsoft Rewards dashboard is visible.")
+        print("4. Return here and press [Enter] to save the session and exit.")
         print("=" * 68)
         input()
+        # Sync Bing SSO cookies before closing the persistent context
+        try:
+            page.goto("https://www.bing.com/", wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(1500)
+        except Exception:
+            pass
         logger.info("Login session saved to %s", resolve_profile_dir(profile_dir))

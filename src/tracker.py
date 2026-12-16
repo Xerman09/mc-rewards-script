@@ -16,7 +16,8 @@ from playwright.sync_api import Page
 logger = logging.getLogger(__name__)
 
 POINTS_BREAKDOWN_URL = "https://rewards.bing.com/pointsbreakdown"
-REWARDS_HOME_URL = "https://rewards.bing.com/"
+REWARDS_HOME_URL = "https://rewards.bing.com/dashboard"
+REWARDS_EARN_URL = "https://rewards.bing.com/earn"
 REWARDS_USERINFO_API = "https://rewards.bing.com/api/getuserinfo?type=1"
 
 # Philippines Microsoft Rewards tier daily search caps
@@ -190,7 +191,13 @@ def _extract_from_dom(page: Page) -> RewardsStatus:
 
     # Detect unauthenticated state
     lower_text = body_text.lower()
-    if "sign in" in lower_text and "join now" in lower_text and "points breakdown" not in lower_text:
+    current_url = (page.url or "").lower()
+    if (
+        "login.live.com" in current_url
+        or "login.microsoftonline.com" in current_url
+        or "/about" in current_url
+        or ("sign in" in lower_text and ("join now" in lower_text or "create account" in lower_text) and "points breakdown" not in lower_text)
+    ):
         status.is_authenticated = False
         return status
 
@@ -254,43 +261,71 @@ def _extract_from_dom(page: Page) -> RewardsStatus:
 
 
 def fetch_rewards_status(page: Page) -> RewardsStatus:
-    """Navigate to Microsoft Rewards points breakdown and scrape account status."""
+    """Navigate to Microsoft Rewards dashboard & earn page and scrape account status."""
     logger.info("Checking Microsoft Rewards status and daily caps...")
     try:
-        page.goto(POINTS_BREAKDOWN_URL, wait_until="domcontentloaded", timeout=30000)
+        page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=30000)
         try:
             page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:
             pass
     except Exception as exc:
-        logger.warning("Failed to load pointsbreakdown directly: %s", exc)
-        page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=30000)
+        logger.warning("Failed to load dashboard directly: %s", exc)
+        page.goto(POINTS_BREAKDOWN_URL, wait_until="domcontentloaded", timeout=30000)
 
-    # Check if redirected to Microsoft login page
-    current_url = page.url.lower()
-    if "login.live.com" in current_url or "login.microsoftonline.com" in current_url:
+    # Check if redirected to Microsoft login page or unauthenticated /about page
+    current_url = (page.url or "").lower()
+    if (
+        "login.live.com" in current_url
+        or "login.microsoftonline.com" in current_url
+        or "/about" in current_url
+    ):
         logger.error("Session is not authenticated (redirected to %s). Run with --login first.", page.url)
         return RewardsStatus(is_authenticated=False)
 
-    # Primary: structured API payload inside authenticated context
+    # Primary: structured API payload inside authenticated context (classic Rewards)
     payload = _fetch_dashboard_json(page)
     if payload:
         api_status = _extract_from_api_payload(payload)
         if api_status is not None:
             return api_status
 
-    # Fallback: DOM scraping on pointsbreakdown (+ main dashboard if total_points missing)
+    # Redesigned 2026 PH Rewards UI: read total points & tier from /dashboard,
+    # then read Today's points & Bing search cap from /earn -> Points breakdown modal.
     dom_status = _extract_from_dom(page)
-    if dom_status.is_authenticated and dom_status.total_points == 0:
+    if not dom_status.is_authenticated:
+        return dom_status
+
+    try:
+        page.goto(REWARDS_EARN_URL, wait_until="domcontentloaded", timeout=25000)
         try:
-            page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
-            home_status = _extract_from_dom(page)
-            if home_status.total_points > 0:
-                dom_status.total_points = home_status.total_points
-            if home_status.points_earned_today > dom_status.points_earned_today:
-                dom_status.points_earned_today = home_status.points_earned_today
-        except Exception as exc:
-            logger.debug("Secondary home dashboard read failed: %s", exc)
+            page.wait_for_load_state("networkidle", timeout=8000)
+        except Exception:
+            pass
+
+        # Open "Points breakdown" modal on /earn if present to expose exact Bing search X/Y
+        pb_btn = page.locator("button:has-text('Points breakdown'), a:has-text('Points breakdown')").first
+        if pb_btn.count() > 0 and pb_btn.is_visible(timeout=2000):
+            pb_btn.click(timeout=4000)
+            page.wait_for_timeout(1500)
+
+        earn_status = _extract_from_dom(page)
+        if earn_status.points_earned_today > 0:
+            dom_status.points_earned_today = earn_status.points_earned_today
+        if earn_status.desktop_search_max > 0 or earn_status.mobile_search_max > 0:
+            dom_status.desktop_search_earned = earn_status.desktop_search_earned
+            dom_status.desktop_search_max = earn_status.desktop_search_max
+            dom_status.mobile_search_earned = earn_status.mobile_search_earned
+            dom_status.mobile_search_max = earn_status.mobile_search_max
+            dom_status.total_search_earned = earn_status.total_search_earned
+            dom_status.total_search_max = earn_status.total_search_max
+            dom_status.remaining_desktop_points = earn_status.remaining_desktop_points
+            dom_status.remaining_mobile_points = earn_status.remaining_mobile_points
+            dom_status.remaining_search_points = earn_status.remaining_search_points
+        if dom_status.total_points == 0 and earn_status.total_points > 0:
+            dom_status.total_points = earn_status.total_points
+    except Exception as exc:
+        logger.debug("Secondary /earn points breakdown read failed: %s", exc)
 
     return dom_status
 
@@ -384,11 +419,11 @@ def log_goal_progress(
     eta_days = math.ceil(points_remaining / rolling_avg) if points_remaining > 0 and rolling_avg > 0 else 0
 
     logger.info(
-        "%sRewards Status | Tier: %s | Total: %,d pts | Earned Today: %d pts | "
+        "%sRewards Status | Tier: %s | Total: %s pts | Earned Today: %d pts | "
         "Search Progress: %d/%d (Desktop: %d/%d, Mobile: %d/%d)",
         prefix,
         status.tier,
-        status.total_points,
+        f"{status.total_points:,}",
         status.points_earned_today,
         status.total_search_earned,
         status.total_search_max,
@@ -400,24 +435,24 @@ def log_goal_progress(
 
     if status.total_points >= goal_points:
         logger.warning(
-            "%s*** GOAL REACHED! *** You have %,d pts (>= %,d pts for %s). "
+            "%s*** GOAL REACHED! *** You have %s pts (>= %s pts for %s). "
             "Redeem now and remember to apply your 200-point Gold monthly redemption voucher!",
             prefix,
-            status.total_points,
-            goal_points,
+            f"{status.total_points:,}",
+            f"{goal_points:,}",
             goal_name,
         )
     else:
         pct = (status.total_points / goal_points * 100.0) if goal_points > 0 else 0.0
         logger.info(
-            "%sGoal Tracker (%s): %,d / %,d pts (%.1f%%) | Remaining: %,d pts | "
+            "%sGoal Tracker (%s): %s / %s pts (%.1f%%) | Remaining: %s pts | "
             "Rolling Avg: %.1f pts/day | Estimated Days Left: ~%d day(s)",
             prefix,
             goal_name,
-            status.total_points,
-            goal_points,
+            f"{status.total_points:,}",
+            f"{goal_points:,}",
             pct,
-            points_remaining,
+            f"{points_remaining:,}",
             rolling_avg,
             eta_days,
         )

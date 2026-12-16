@@ -485,6 +485,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def register_account_in_config(
+    config: dict[str, Any],
+    config_path: Path,
+    account_name: str,
+) -> AccountProfile:
+    """Auto-register a new named account in config.json when running `--account <name> --login`."""
+    safe_name = _sanitize_name(account_name)
+    default_goal_name = str(config.get("goal_name", DEFAULT_CONFIG["goal_name"]))
+    default_goal_points = int(config.get("goal_points", DEFAULT_CONFIG["goal_points"]))
+    raw_accounts = config.get("accounts")
+    if not isinstance(raw_accounts, list):
+        raw_accounts = []
+        config["accounts"] = raw_accounts
+
+    new_entry = {
+        "name": account_name.strip(),
+        "profile_dir": f"./ms_profile/{safe_name}",
+        "goal_name": default_goal_name,
+        "goal_points": default_goal_points,
+    }
+    raw_accounts.append(new_entry)
+    try:
+        config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        logger.info("Added new account '%s' to %s.", account_name, config_path)
+    except Exception as exc:
+        logger.warning("Could not persist new account to %s: %s", config_path, exc)
+
+    return load_accounts(config)[-1]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -509,8 +539,12 @@ def main(argv: list[str] | None = None) -> int:
             for_login=args.login,
         )
     except ValueError as exc:
-        logger.error("%s", exc)
-        return 2
+        if args.login and args.account:
+            new_profile = register_account_in_config(config, args.config, args.account)
+            target_accounts = [new_profile]
+        else:
+            logger.error("%s", exc)
+            return 2
 
     if args.login:
         account = target_accounts[0]

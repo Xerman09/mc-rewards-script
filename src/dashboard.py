@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from dataclasses import dataclass
 
@@ -13,7 +14,8 @@ from src.quizzes import solve_activity
 
 logger = logging.getLogger(__name__)
 
-REWARDS_HOME_URL = "https://rewards.bing.com/"
+REWARDS_HOME_URL = "https://rewards.bing.com/dashboard"
+REWARDS_EARN_URL = "https://rewards.bing.com/earn"
 
 
 @dataclass
@@ -220,8 +222,83 @@ def _count_incomplete_cards(page: Page) -> int:
     return remaining
 
 
+def _claim_ready_points(page: Page) -> int:
+    """Click 'Claim' button on the redesigned /dashboard if 'Ready to claim' points exist."""
+    claimed = 0
+    try:
+        claim_btn = page.locator("button:has-text('Claim'), a:has-text('Claim')").first
+        if claim_btn.count() > 0 and claim_btn.is_visible(timeout=1500):
+            text = (claim_btn.inner_text(timeout=500) or "").strip()
+            if text.lower() == "claim":
+                logger.info("Claiming 'Ready to claim' points on dashboard...")
+                claim_btn.click(timeout=5000)
+                time.sleep(random.uniform(2.0, 3.5))
+                claimed += 1
+    except Exception as exc:
+        logger.debug("Ready-to-claim check skipped: %s", exc)
+    return claimed
+
+
+def _sweep_redesigned_earn_offers(page: Page, llm_api_key: str = "") -> int:
+    """Sweep clickable +N point offer links on the redesigned 2026 /earn page."""
+    completed = 0
+    try:
+        page.goto(REWARDS_EARN_URL, wait_until="domcontentloaded", timeout=30000)
+        try:
+            page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:
+            pass
+        time.sleep(random.uniform(1.0, 2.0))
+
+        # Collect external Bing offer links (e.g. Quote of the day, trivia, puzzle) with +points
+        offers = page.evaluate(
+            r"""() => {
+                const links = Array.from(document.querySelectorAll('a[href]'));
+                const results = [];
+                const seen = new Set();
+                for (const a of links) {
+                    const href = a.getAttribute('href') || '';
+                    const text = (a.innerText || '').replace(/\s+/g, ' ').trim();
+                    const lower = text.toLowerCase();
+                    if (!href.startsWith('https://www.bing.com/')) continue;
+                    if (!/\+\d+/.test(text)) continue;
+                    if (lower.includes('level required') || lower.includes('locked')) continue;
+                    if (seen.has(href)) continue;
+                    seen.add(href);
+                    results.push({ href, title: text.slice(0, 75) });
+                }
+                return results;
+            }"""
+        )
+
+        for offer in offers[:12]:
+            href = offer.get("href", "")
+            title = offer.get("title", "Earn Offer")
+            if not href:
+                continue
+            logger.info("Opening /earn offer: %s", title)
+            tab = page.context.new_page()
+            try:
+                tab.goto(href, wait_until="domcontentloaded", timeout=25000)
+                outcome = solve_activity(tab, llm_api_key=llm_api_key)
+                wait_sec = random.uniform(4.0, 7.0)
+                logger.info("Offer '%s' handled (%s); waiting %.1fs for points...", title, outcome, wait_sec)
+                time.sleep(wait_sec)
+                completed += 1
+            except Exception as exc:
+                logger.warning("Failed /earn offer '%s': %s", title, exc)
+            finally:
+                try:
+                    tab.close()
+                except Exception:
+                    pass
+    except Exception as exc:
+        logger.debug("Redesigned /earn sweep skipped: %s", exc)
+    return completed
+
+
 def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
-    """Sweep Daily Set, Level-Up tasks, More Activities, and Punch Cards on rewards.bing.com."""
+    """Sweep Daily Set, Level-Up tasks, More Activities, Earn offers, and Punch Cards."""
     logger.info("Navigating to Microsoft Rewards dashboard for full activity sweep...")
     page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=30000)
     try:
@@ -232,7 +309,10 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
 
     result = DashboardSweepResult()
 
-    # 1. Daily Set & Streak Protection (prioritize first 3 Daily Set cards)
+    # 0. Claim any 'Ready to claim' points on redesigned /dashboard
+    result.level_up_completed += _claim_ready_points(page)
+
+    # 1. Classic Daily Set & Streak Protection (prioritize first 3 Daily Set cards)
     daily_set_cards = page.locator("#daily-sets mee-card, mee-card-group#daily-sets mee-card")
     if daily_set_cards.count() > 0:
         result.daily_set_completed = _sweep_card_group(
@@ -243,13 +323,13 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
             max_cards=6,
         )
 
-    # 2. Monthly Tier Level-Up Activities (for reaching/maintaining Gold tier)
+    # 2. Classic Monthly Tier Level-Up Activities (for reaching/maintaining Gold tier)
     level_up_cards = page.locator(
         "mee-card:has-text('Gold'), mee-card:has-text('Silver'), "
         "mee-card:has-text('Level'), mee-card:has-text('streak'), mee-card:has-text('puzzle')"
     )
     if level_up_cards.count() > 0:
-        result.level_up_completed = _sweep_card_group(
+        result.level_up_completed += _sweep_card_group(
             page,
             level_up_cards,
             "Level-Up & Streak Tasks",
@@ -257,20 +337,24 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
             max_cards=10,
         )
 
-    # 3. More Activities & Promotional Tiles
+    # 3. Classic More Activities & Promotional Tiles
     more_cards = page.locator("#more-activities mee-card, mee-card")
-    result.more_activities_completed = _sweep_card_group(
-        page,
-        more_cards,
-        "More Activities & Promo Tiles",
-        llm_api_key=llm_api_key,
-        max_cards=30,
-    )
+    if more_cards.count() > 0:
+        result.more_activities_completed = _sweep_card_group(
+            page,
+            more_cards,
+            "More Activities & Promo Tiles",
+            llm_api_key=llm_api_key,
+            max_cards=30,
+        )
 
-    # 4. Punch Cards
+    # 4. Redesigned 2026 /earn offer cards (+5 / +10 / +15 unlocked activities)
+    result.more_activities_completed += _sweep_redesigned_earn_offers(page, llm_api_key=llm_api_key)
+
+    # 5. Punch Cards
     result.punch_cards_completed = _sweep_punch_cards(page, llm_api_key=llm_api_key)
 
-    # Reload dashboard to count any remaining incomplete cards
+    # Reload dashboard to count any remaining incomplete classic cards
     try:
         page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
         time.sleep(random.uniform(1.5, 2.5))
