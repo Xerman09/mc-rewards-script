@@ -32,6 +32,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "headless": True,
     "use_mobile_emulation": True,
     "enable_bluestacks_mobile_app": False,
+    "mobile_adb_mode": "phone",
+    "mobile_adb_target": "",
     "bluestacks_dir": r"C:\Program Files\BlueStacks_nxt",
     "bluestacks_instance": "Pie64",
     "bluestacks_adb_port": 5555,
@@ -316,9 +318,11 @@ def execute_single_cycle(
                 used_queries_path=account.used_queries_path,
             )
 
-    # Phase 2b: Optional BlueStacks 5 Bing Mobile App (Check-in + Read to Earn)
+    # Phase 2b: Optional Android ADB Bing Mobile App (Real Phone USB/Wi-Fi or BlueStacks 5)
     if bool(config.get("enable_bluestacks_mobile_app", False)):
         run_mobile_app_tasks(
+            mode=str(config.get("mobile_adb_mode", "phone")),
+            adb_target=str(config.get("mobile_adb_target", "")),
             bluestacks_dir=str(config.get("bluestacks_dir", DEFAULT_CONFIG["bluestacks_dir"])),
             instance=account.bluestacks_instance,
             adb_port=account.bluestacks_adb_port,
@@ -622,6 +626,8 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 0
         for acc in target_accounts:
             res = run_mobile_app_tasks(
+                mode=str(config.get("mobile_adb_mode", "phone")),
+                adb_target=str(config.get("mobile_adb_target", "")),
                 bluestacks_dir=str(config.get("bluestacks_dir", DEFAULT_CONFIG["bluestacks_dir"])),
                 instance=acc.bluestacks_instance,
                 adb_port=acc.bluestacks_adb_port,

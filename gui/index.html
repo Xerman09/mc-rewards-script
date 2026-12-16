@@ -95,7 +95,7 @@
               </svg>
               START DAEMON
             </button>
-            <button class="btn success" id="btn-mobile-app" type="button" title="Launch BlueStacks 5 to run Bing Mobile App Check-in & Read to Earn">
+            <button class="btn success" id="btn-mobile-app" type="button" title="Run Bing Mobile App Check-in & Read to Earn on your connected Android phone (USB/Wi-Fi ADB) or BlueStacks">
               <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                 <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.2" />
                 <line x1="7" y1="11.8" x2="9" y2="11.8" stroke-linecap="round" />
@@ -275,22 +275,30 @@
         </div>
 
         <div class="cfg-section">
-          <div class="cfg-heading">BLUESTACKS 5 // MOBILE APP (ADB)</div>
+          <div class="cfg-heading">MOBILE APP // ANDROID ADB (PHONE OR BLUESTACKS)</div>
           <div class="cfg-grid">
             <label class="switch-wrap full">
               <input type="checkbox" name="enable_bluestacks_mobile_app" />
               <span class="switch-track"></span>
-              <span class="micro-lbl">AUTO-RUN BLUESTACKS CHECK-IN &amp; READ TO EARN DURING CYCLES</span>
+              <span class="micro-lbl">AUTO-RUN MOBILE APP CHECK-IN &amp; READ TO EARN DURING CYCLES</span>
             </label>
+            <label>
+              <span>ADB DEVICE MODE</span>
+              <select name="mobile_adb_mode">
+                <option value="phone">ANDROID PHONE (USB / WI-FI ADB)</option>
+                <option value="bluestacks">BLUESTACKS 5 EMULATOR</option>
+              </select>
+            </label>
+            <label><span>PHONE WI-FI ADB (IP:PORT — BLANK FOR USB)</span><input name="mobile_adb_target" type="text" placeholder="e.g. 192.168.1.42:5555" /></label>
+            <label><span>READ-TO-EARN ARTICLES / DAY</span><input name="mobile_read_articles" type="number" min="0" max="30" /></label>
+            <label><span>BLUESTACKS INSTANCE (IF EMULATOR)</span><input name="bluestacks_instance" type="text" /></label>
+            <label><span>BLUESTACKS ADB PORT</span><input name="bluestacks_adb_port" type="number" min="1024" max="65535" /></label>
+            <label class="full"><span>BLUESTACKS INSTALL DIRECTORY</span><input name="bluestacks_dir" type="text" /></label>
             <label class="switch-wrap full">
               <input type="checkbox" name="bluestacks_close_after_run" />
               <span class="switch-track"></span>
               <span class="micro-lbl">CLOSE BLUESTACKS AUTOMATICALLY AFTER MOBILE TASKS</span>
             </label>
-            <label class="full"><span>BLUESTACKS INSTALL DIRECTORY</span><input name="bluestacks_dir" type="text" /></label>
-            <label><span>INSTANCE NAME</span><input name="bluestacks_instance" type="text" /></label>
-            <label><span>ADB PORT</span><input name="bluestacks_adb_port" type="number" min="1024" max="65535" /></label>
-            <label><span>READ-TO-EARN ARTICLES / DAY</span><input name="mobile_read_articles" type="number" min="0" max="30" /></label>
           </div>
         </div>
 

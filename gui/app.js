@@ -386,7 +386,7 @@ function bind() {
   $("#btn-daemon").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "daemon", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "DAEMON STARTED"));
   $("#btn-mobile-app").addEventListener("click", () =>
-    act(() => api("/api/run", { mode: "mobile-app", account: $("#target-select").value || null }), "BLUESTACKS MOBILE APP STARTED"));
+    act(() => api("/api/run", { mode: "mobile-app", account: $("#target-select").value || null }), "MOBILE APP ADB STARTED"));
   $("#btn-stop").addEventListener("click", () => act(() => api("/api/stop", {}), "ABORT SIGNAL SENT"));
 
   $("#add-form").addEventListener("submit", (e) => {

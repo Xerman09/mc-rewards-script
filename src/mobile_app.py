@@ -1,10 +1,12 @@
-"""BlueStacks 5 + ADB automation for Bing Mobile App Check-in and Read to Earn."""
+"""Android ADB automation for Bing Mobile App Check-in & Read to Earn (Real Phone USB/Wi-Fi or BlueStacks 5)."""
 
 from __future__ import annotations
 
 import logging
+import os
 import random
 import re
+import shutil
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -26,12 +28,38 @@ BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
 @dataclass
 class MobileAppResult:
-    """Result of a BlueStacks Bing Mobile App automation run."""
+    """Result of a Bing Mobile App automation run."""
 
     success: bool = False
     checkin_attempted: bool = False
     articles_read: int = 0
+    serial: str = ""
     error: str = ""
+
+
+def find_adb_executable(bluestacks_dir: str | Path = DEFAULT_BLUESTACKS_DIR) -> Path | None:
+    """Locate adb.exe from PATH, WinGet Platform-Tools, Android SDK, or BlueStacks."""
+    on_path = shutil.which("adb")
+    if on_path:
+        return Path(on_path)
+
+    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
+    candidates: list[Path] = []
+    if local_app.exists():
+        # WinGet Google.PlatformTools install locations
+        winget_links = local_app / "Microsoft" / "WinGet" / "Links" / "adb.exe"
+        candidates.append(winget_links)
+        winget_pkgs = local_app / "Microsoft" / "WinGet" / "Packages"
+        if winget_pkgs.exists():
+            candidates.extend(winget_pkgs.glob("Google.PlatformTools*/platform-tools/adb.exe"))
+        candidates.append(local_app / "Android" / "Sdk" / "platform-tools" / "adb.exe")
+
+    candidates.append(Path(bluestacks_dir) / "HD-Adb.exe")
+
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 def _run_adb(
@@ -55,6 +83,24 @@ def _run_adb(
         timeout=timeout,
         creationflags=flags,
     )
+
+
+def list_adb_devices(bluestacks_dir: str | Path = DEFAULT_BLUESTACKS_DIR) -> list[dict[str, str]]:
+    """Return connected ADB devices with their serial and status ('device', 'unauthorized', 'offline')."""
+    adb_exe = find_adb_executable(bluestacks_dir)
+    if not adb_exe:
+        return []
+    try:
+        res = _run_adb(adb_exe, ["devices"], timeout=10)
+    except Exception:
+        return []
+
+    devices: list[dict[str, str]] = []
+    for line in res.stdout.splitlines()[1:]:
+        parts = line.strip().split("\t")
+        if len(parts) >= 2 and parts[0]:
+            devices.append({"serial": parts[0].strip(), "state": parts[1].strip()})
+    return devices
 
 
 def detect_adb_port(instance: str, fallback_port: int = 5555) -> int:
@@ -84,32 +130,77 @@ def _is_device_online(adb_exe: Path, serial: str) -> bool:
     return False
 
 
+def connect_phone(
+    adb_exe: Path,
+    adb_target: str = "",
+) -> tuple[bool, str, str]:
+    """Connect to a real Android phone over USB (auto-detected) or Wi-Fi ADB (`ip:port`)."""
+    target = adb_target.strip()
+    if target:
+        logger.info("Connecting to Android phone via Wi-Fi ADB (%s)...", target)
+        _run_adb(adb_exe, ["connect", target], timeout=12)
+        time.sleep(1.0)
+        if _is_device_online(adb_exe, target):
+            return True, target, ""
+        return (
+            False,
+            target,
+            f"Could not connect to Android phone at {target}. "
+            "Check that Wireless Debugging is ON and the phone is on the same Wi-Fi.",
+        )
+
+    # Auto-detect first online USB or already-connected Wi-Fi device
+    res = _run_adb(adb_exe, ["devices"], timeout=10)
+    unauthorized: list[str] = []
+    for line in res.stdout.splitlines()[1:]:
+        parts = line.strip().split("\t")
+        if len(parts) < 2:
+            continue
+        serial, state = parts[0].strip(), parts[1].strip()
+        if state == "device":
+            logger.info("Detected connected Android phone: %s", serial)
+            return True, serial, ""
+        if state == "unauthorized":
+            unauthorized.append(serial)
+
+    if unauthorized:
+        return (
+            False,
+            unauthorized[0],
+            f"Phone ({unauthorized[0]}) is unauthorized — unlock your phone and tap 'Allow USB debugging'.",
+        )
+
+    return (
+        False,
+        "",
+        "No Android phone detected via ADB. Plug in your phone via USB with 'USB debugging' ON "
+        "(or set your phone's Wi-Fi ADB IP:PORT in CONFIG).",
+    )
+
+
 def ensure_bluestacks_running(
     bluestacks_dir: Path,
     instance: str,
     adb_port: int,
     boot_timeout_sec: int = 120,
-) -> tuple[bool, str, str]:
-    """Ensure BlueStacks 5 instance is launched, ADB connected, and Android fully booted.
-
-    Returns (ok, serial, error_message).
-    """
+) -> tuple[bool, Path | None, str, str]:
+    """Ensure BlueStacks 5 instance is launched, ADB connected, and Android fully booted."""
     player_exe = bluestacks_dir / "HD-Player.exe"
     adb_exe = bluestacks_dir / "HD-Adb.exe"
 
     if not player_exe.exists() or not adb_exe.exists():
         return (
             False,
+            None,
             "",
             f"BlueStacks 5 not found in {bluestacks_dir}. "
-            "Install BlueStacks 5 first (installer is in your Downloads folder), "
-            "enable ADB in BlueStacks Settings -> Advanced, and install Microsoft Bing.",
+            "Switch Mobile ADB Mode to 'phone' in CONFIG to use your real Android phone, "
+            "or install BlueStacks 5 first.",
         )
 
     resolved_port = detect_adb_port(instance, fallback_port=adb_port)
     serial = f"127.0.0.1:{resolved_port}"
 
-    # Try connecting first in case BlueStacks is already running
     _run_adb(adb_exe, ["connect", serial], timeout=8)
     if not _is_device_online(adb_exe, serial):
         logger.info("Launching BlueStacks 5 instance '%s'...", instance)
@@ -121,7 +212,6 @@ def ensure_bluestacks_running(
 
     deadline = time.time() + boot_timeout_sec
     while time.time() < deadline:
-        # Re-check port in case BlueStacks updated bluestacks.conf during startup
         current_port = detect_adb_port(instance, fallback_port=resolved_port)
         serial = f"127.0.0.1:{current_port}"
         _run_adb(adb_exe, ["connect", serial], timeout=8)
@@ -130,11 +220,12 @@ def ensure_bluestacks_running(
             if boot.stdout.strip() == "1":
                 logger.info("BlueStacks instance '%s' is booted and connected on %s.", instance, serial)
                 time.sleep(2.5)
-                return True, serial, ""
+                return True, adb_exe, serial, ""
         time.sleep(3.0)
 
     return (
         False,
+        adb_exe,
         serial,
         f"Timed out waiting for BlueStacks ADB on {serial}. "
         "Make sure 'Enable Android Debug Bridge (ADB)' is turned ON in BlueStacks Settings -> Advanced.",
@@ -151,7 +242,7 @@ def _find_bing_package(adb_exe: Path, serial: str) -> str | None:
 
 
 def _dump_ui_nodes(adb_exe: Path, serial: str) -> list[dict[str, object]]:
-    """Dump the Android UI hierarchy and return clickable/labeled nodes with center coordinates."""
+    """Dump the Android UI hierarchy and return nodes with center coordinates."""
     _run_adb(adb_exe, ["shell", "uiautomator", "dump", "/sdcard/mc_ui.xml"], serial=serial, timeout=15)
     res = _run_adb(adb_exe, ["shell", "cat", "/sdcard/mc_ui.xml"], serial=serial, timeout=12)
     xml_text = res.stdout.strip()
@@ -184,10 +275,6 @@ def _dump_ui_nodes(adb_exe: Path, serial: str) -> list[dict[str, object]]:
                 "clickable": el.attrib.get("clickable") == "true",
                 "cx": (x1 + x2) // 2,
                 "cy": (y1 + y2) // 2,
-                "x1": x1,
-                "y1": y1,
-                "x2": x2,
-                "y2": y2,
             }
         )
     return nodes
@@ -208,6 +295,10 @@ def _swipe(adb_exe: Path, serial: str, x1: int, y1: int, x2: int, y2: int, durat
 
 def _back(adb_exe: Path, serial: str) -> None:
     _run_adb(adb_exe, ["shell", "input", "keyevent", "4"], serial=serial, timeout=8)
+
+
+def _wake_screen(adb_exe: Path, serial: str) -> None:
+    _run_adb(adb_exe, ["shell", "input", "keyevent", "224"], serial=serial, timeout=8)
 
 
 def _tap_matching_node(
@@ -235,19 +326,18 @@ def _tap_matching_node(
 
 def _get_screen_size(adb_exe: Path, serial: str) -> tuple[int, int]:
     res = _run_adb(adb_exe, ["shell", "wm", "size"], serial=serial, timeout=8)
-    m = re.search(r"(\d+)x(\d+)", res.stdout)
-    if m:
-        return int(m.group(1)), int(m.group(2))
-    return 900, 1600
+    matches = re.findall(r"(\d+)x(\d+)", res.stdout)
+    if matches:
+        w, h = matches[-1]
+        return int(w), int(h)
+    return 1080, 2400
 
 
 def _perform_daily_checkin(adb_exe: Path, serial: str) -> bool:
     """Open Rewards inside Bing Mobile App and tap the Daily Check-in button."""
-    # Dismiss any optional popups
     _tap_matching_node(adb_exe, serial, (r"^Not now$", r"^Skip$", r"^Maybe later$", r"^Close$"))
     time.sleep(1.0)
 
-    # Open Rewards section (either direct Rewards button or Apps -> Rewards)
     opened = _tap_matching_node(adb_exe, serial, (r"\bRewards\b", r"Rewards balance", r"Microsoft Rewards"))
     if not opened:
         if _tap_matching_node(adb_exe, serial, (r"^Apps$", r"All apps")):
@@ -292,7 +382,6 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
     if articles_target <= 0:
         return 0
 
-    # Return to Bing Home / News feed
     for _ in range(2):
         if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
             break
@@ -303,19 +392,16 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
     w, h = _get_screen_size(adb_exe, serial)
     read_count = 0
 
-    # Scroll past the top search bar into the news feed
     _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.25), 400)
     time.sleep(1.5)
 
     for idx in range(articles_target):
         logger.info("[Mobile App Read-to-Earn %d/%d] Opening news article...", idx + 1, articles_target)
-        # Tap near the center of the news card area
         tap_x = int(w * random.uniform(0.35, 0.65))
         tap_y = int(h * random.uniform(0.38, 0.56))
         _tap(adb_exe, serial, tap_x, tap_y)
         time.sleep(random.uniform(2.5, 4.0))
 
-        # Scroll inside the article to simulate organic reading
         for _ in range(2):
             _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.30), 380)
             time.sleep(random.uniform(1.8, 3.2))
@@ -324,7 +410,6 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         _back(adb_exe, serial)
         time.sleep(random.uniform(1.5, 2.5))
 
-        # Scroll down to the next article in the feed
         _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.22), 420)
         time.sleep(random.uniform(1.2, 2.2))
 
@@ -334,6 +419,8 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
 
 def run_mobile_app_tasks(
     *,
+    mode: str = "phone",
+    adb_target: str = "",
     bluestacks_dir: str | Path = DEFAULT_BLUESTACKS_DIR,
     instance: str = "Pie64",
     adb_port: int = 5555,
@@ -341,26 +428,41 @@ def run_mobile_app_tasks(
     close_after_run: bool = False,
     account_name: str = "",
 ) -> MobileAppResult:
-    """Launch BlueStacks 5, open Microsoft Bing app, tap Check-in, and complete Read to Earn."""
+    """Connect to a real Android phone (USB/Wi-Fi ADB) or BlueStacks 5 and complete Bing Mobile App tasks."""
     prefix = f"[{account_name}] " if account_name else ""
-    bs_dir = Path(bluestacks_dir)
-    adb_exe = bs_dir / "HD-Adb.exe"
+    mode_norm = (mode or "phone").strip().lower()
 
-    ok, serial, err = ensure_bluestacks_running(bs_dir, instance=instance, adb_port=adb_port)
-    if not ok:
-        logger.warning("%s%s", prefix, err)
-        return MobileAppResult(success=False, error=err)
+    if mode_norm == "bluestacks":
+        ok, adb_exe, serial, err = ensure_bluestacks_running(
+            Path(bluestacks_dir),
+            instance=instance,
+            adb_port=adb_port,
+        )
+        if not ok or adb_exe is None:
+            logger.warning("%s%s", prefix, err)
+            return MobileAppResult(success=False, error=err)
+    else:
+        adb_exe = find_adb_executable(bluestacks_dir)
+        if not adb_exe:
+            msg = "Android ADB (adb.exe) not found. Install Google.PlatformTools via winget."
+            logger.warning("%s%s", prefix, msg)
+            return MobileAppResult(success=False, error=msg)
+        ok, serial, err = connect_phone(adb_exe, adb_target=adb_target)
+        if not ok:
+            logger.warning("%s%s", prefix, err)
+            return MobileAppResult(success=False, error=err)
 
     pkg = _find_bing_package(adb_exe, serial)
     if not pkg:
         msg = (
-            "Microsoft Bing app is not installed inside BlueStacks. "
-            "Open Google Play inside BlueStacks, install 'Microsoft Bing', and sign in once."
+            f"Microsoft Bing app is not installed on device {serial}. "
+            "Install 'Microsoft Bing' from Google Play and sign in once."
         )
         logger.warning("%s%s", prefix, msg)
-        return MobileAppResult(success=False, error=msg)
+        return MobileAppResult(success=False, serial=serial, error=msg)
 
-    logger.info("%sLaunching %s inside BlueStacks (%s)...", prefix, pkg, serial)
+    _wake_screen(adb_exe, serial)
+    logger.info("%sLaunching %s on Android device %s...", prefix, pkg, serial)
     _run_adb(adb_exe, ["shell", "am", "force-stop", pkg], serial=serial, timeout=10)
     time.sleep(1.0)
     _run_adb(
@@ -374,7 +476,7 @@ def run_mobile_app_tasks(
     checkin_ok = _perform_daily_checkin(adb_exe, serial)
     articles_read = _perform_read_to_earn(adb_exe, serial, articles_target=read_articles)
 
-    if close_after_run:
+    if mode_norm == "bluestacks" and close_after_run:
         logger.info("%sClosing BlueStacks instance '%s'...", prefix, instance)
         flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
         subprocess.run(
@@ -388,4 +490,5 @@ def run_mobile_app_tasks(
         success=True,
         checkin_attempted=checkin_ok,
         articles_read=articles_read,
+        serial=serial,
     )

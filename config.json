@@ -2,6 +2,8 @@
   "headless": true,
   "use_mobile_emulation": true,
   "enable_bluestacks_mobile_app": false,
+  "mobile_adb_mode": "phone",
+  "mobile_adb_target": "",
   "bluestacks_dir": "C:\\Program Files\\BlueStacks_nxt",
   "bluestacks_instance": "Pie64",
   "bluestacks_adb_port": 5555,

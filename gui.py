@@ -34,6 +34,8 @@ SETTINGS_KEYS = {
     "headless": bool,
     "use_mobile_emulation": bool,
     "enable_bluestacks_mobile_app": bool,
+    "mobile_adb_mode": str,
+    "mobile_adb_target": str,
     "bluestacks_dir": str,
     "bluestacks_instance": str,
     "bluestacks_adb_port": int,
