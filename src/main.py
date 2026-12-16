@@ -825,10 +825,22 @@ def main(argv: list[str] | None = None) -> int:
         return run_single_pass(config, target_accounts, headless_override=headless_override)
 
     if args.mobile_app:
+        adb_mode = str(config.get("mobile_adb_mode", "phone")).strip().lower()
+        if adb_mode == "phone" and (args.all or not args.account):
+            # Single phone with Bing Switch Account: loop through all saved accounts on the phone
+            res = run_mobile_app_tasks(
+                mode="phone",
+                adb_target=str(config.get("mobile_adb_target", "")),
+                bluestacks_dir=str(config.get("bluestacks_dir", DEFAULT_CONFIG["bluestacks_dir"])),
+                read_articles=int(config.get("mobile_read_articles", 10)),
+                switch_all_saved_accounts=True,
+            )
+            return 0 if res.success else 1
+
         exit_code = 0
         for acc in target_accounts:
             res = run_mobile_app_tasks(
-                mode=str(config.get("mobile_adb_mode", "phone")),
+                mode=adb_mode,
                 adb_target=str(config.get("mobile_adb_target", "")),
                 bluestacks_dir=str(config.get("bluestacks_dir", DEFAULT_CONFIG["bluestacks_dir"])),
                 instance=acc.bluestacks_instance,

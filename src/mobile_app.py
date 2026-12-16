@@ -675,6 +675,113 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
     return total_read
 
 
+def _open_profile_screen(adb_exe: Path, serial: str) -> list[dict[str, object]]:
+    """Navigate to Bing's Profile screen and return its UI nodes."""
+    for _ in range(3):
+        nodes = _dump_ui_nodes(adb_exe, serial)
+        # Already on Profile screen if 'Daily points' or 'Microsoft Rewards' menu item is visible
+        if any(str(n["text"]).strip() in ("Daily points", "Total points") for n in nodes):
+            return nodes
+        # If on Accounts screen, go back once to Profile
+        if any(str(n["text"]).strip() == "Switch to another account" for n in nodes):
+            _back(adb_exe, serial)
+            time.sleep(1.2)
+            continue
+        # Tap Profile icon if visible
+        prof = [n for n in nodes if str(n["desc"]).strip() == "Profile"]
+        if prof:
+            _tap(adb_exe, serial, int(prof[0]["cx"]), int(prof[0]["cy"]))
+            time.sleep(2.0)
+            continue
+        # Otherwise return to Home first
+        if not _tap_matching_node(adb_exe, serial, (r"^Home$",)):
+            _back(adb_exe, serial)
+        time.sleep(1.2)
+    return _dump_ui_nodes(adb_exe, serial)
+
+
+def _read_profile_summary(nodes: list[dict[str, object]]) -> tuple[str, str, str]:
+    """Extract (email, total_points, daily_points) from Bing Profile screen nodes."""
+    email = ""
+    total_pts = ""
+    daily_pts = ""
+    for n in nodes:
+        t = str(n["text"] or "").strip()
+        if "@" in t and "." in t and not email:
+            email = t
+    # Find numbers sitting directly above 'Total points' and 'Daily points'
+    for n in nodes:
+        t = str(n["text"] or "").strip()
+        if t == "Total points":
+            cx, cy = int(n["cx"]), int(n["cy"])
+            for m in nodes:
+                mt = str(m["text"] or "").strip()
+                if mt and re.fullmatch(r"[\d,]+", mt) and abs(int(m["cx"]) - cx) < 120 and 0 < cy - int(m["cy"]) < 140:
+                    total_pts = mt
+                    break
+        elif t == "Daily points":
+            cx, cy = int(n["cx"]), int(n["cy"])
+            for m in nodes:
+                mt = str(m["text"] or "").strip()
+                if mt and "/" in mt and abs(int(m["cx"]) - cx) < 120 and 0 < cy - int(m["cy"]) < 140:
+                    daily_pts = mt
+                    break
+    return email, total_pts, daily_pts
+
+
+def _open_accounts_screen(adb_exe: Path, serial: str) -> tuple[str, list[str], list[dict[str, object]]]:
+    """Open Bing's Accounts screen and return (active_email, other_emails, nodes)."""
+    nodes = _open_profile_screen(adb_exe, serial)
+    # Tap the signed-in email row to open Accounts
+    email_nodes = [n for n in nodes if "@" in str(n["text"] or "") and "." in str(n["text"] or "")]
+    if email_nodes:
+        _tap(adb_exe, serial, int(email_nodes[0]["cx"]), int(email_nodes[0]["cy"]))
+        time.sleep(2.0)
+
+    acc_nodes = _dump_ui_nodes(adb_exe, serial)
+    switch_y = 99999
+    for n in acc_nodes:
+        if "switch to another account" in str(n["text"] or "").lower():
+            switch_y = int(n["cy"])
+            break
+
+    active_email = ""
+    other_emails: list[str] = []
+    for n in acc_nodes:
+        t = str(n["text"] or "").strip()
+        if "@" not in t or "." not in t:
+            continue
+        if int(n["cy"]) < switch_y and not active_email:
+            active_email = t
+        elif t.lower() != active_email.lower() and t not in other_emails:
+            other_emails.append(t)
+
+    return active_email, other_emails, acc_nodes
+
+
+def _switch_to_phone_account(adb_exe: Path, serial: str, target_email: str) -> bool:
+    """Switch the active Microsoft account inside the Bing Android app."""
+    active_email, _, acc_nodes = _open_accounts_screen(adb_exe, serial)
+    if active_email.lower() == target_email.lower():
+        logger.info("Bing app is already signed into %s.", target_email)
+        _back(adb_exe, serial)
+        time.sleep(1.0)
+        return True
+
+    for n in acc_nodes:
+        if str(n["text"] or "").strip().lower() == target_email.lower():
+            logger.info("Switching Bing Mobile App account: %s -> %s", active_email or "current", target_email)
+            _tap(adb_exe, serial, int(n["cx"]), int(n["cy"]))
+            time.sleep(4.5)
+            # Dismiss any optional post-switch prompt
+            _tap_matching_node(adb_exe, serial, (r"^Not now$", r"^Skip$", r"^Maybe later$", r"^Got it$"))
+            time.sleep(1.0)
+            return True
+
+    logger.warning("Account '%s' not found on Bing Accounts screen.", target_email)
+    return False
+
+
 def run_mobile_app_tasks(
     *,
     mode: str = "phone",
@@ -685,8 +792,13 @@ def run_mobile_app_tasks(
     read_articles: int = 10,
     close_after_run: bool = False,
     account_name: str = "",
+    switch_all_saved_accounts: bool = False,
 ) -> MobileAppResult:
-    """Connect to a real Android phone (USB/Wi-Fi ADB) or BlueStacks 5 and complete Bing Mobile App tasks."""
+    """Connect to an Android phone (USB/Wi-Fi ADB) or BlueStacks 5 and complete Bing Mobile App tasks.
+
+    When `switch_all_saved_accounts=True`, automatically discovers every Microsoft account saved in
+    Bing's Switch Account menu on the phone and runs Check-in + verified 30/30 Read-to-Earn for each.
+    """
     prefix = f"[{account_name}] " if account_name else ""
     mode_norm = (mode or "phone").strip().lower()
 
@@ -722,7 +834,7 @@ def run_mobile_app_tasks(
     _wake_screen(adb_exe, serial)
     logger.info("%sLaunching %s on Android device %s...", prefix, pkg, serial)
     _run_adb(adb_exe, ["shell", "am", "force-stop", pkg], serial=serial, timeout=10)
-    time.sleep(1.0)
+    time.sleep(0.8)
     _run_adb(
         adb_exe,
         ["shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"],
@@ -731,8 +843,50 @@ def run_mobile_app_tasks(
     )
     time.sleep(4.0)
 
-    checkin_ok = _perform_daily_checkin(adb_exe, serial)
-    articles_read = _perform_read_to_earn(adb_exe, serial, articles_target=read_articles)
+    total_articles = 0
+    any_checkin = False
+
+    if switch_all_saved_accounts and mode_norm == "phone":
+        active_email, other_emails, _ = _open_accounts_screen(adb_exe, serial)
+        all_emails = ([active_email] if active_email else []) + other_emails
+        _back(adb_exe, serial)
+        time.sleep(1.0)
+
+        if not all_emails:
+            logger.warning("Could not read saved accounts from Bing Profile; running current account only.")
+            any_checkin = _perform_daily_checkin(adb_exe, serial)
+            total_articles = _perform_read_to_earn(adb_exe, serial, articles_target=read_articles)
+        else:
+            logger.info(
+                "Discovered %d saved account(s) on phone %s: %s",
+                len(all_emails),
+                serial,
+                ", ".join(all_emails),
+            )
+            for idx, email in enumerate(all_emails, start=1):
+                logger.info("=== Phone Account %d/%d: %s ===", idx, len(all_emails), email)
+                if idx > 1:
+                    if not _switch_to_phone_account(adb_exe, serial, email):
+                        continue
+
+                prof_nodes = _open_profile_screen(adb_exe, serial)
+                _, tot_pts, day_pts = _read_profile_summary(prof_nodes)
+                logger.info("[%s] Before mobile run | Total: %s pts | Daily: %s", email, tot_pts or "?", day_pts or "?")
+
+                # Return to Home so _perform_daily_checkin taps Rewards cleanly
+                _tap_matching_node(adb_exe, serial, (r"^Home$",))
+                time.sleep(1.2)
+
+                if _perform_daily_checkin(adb_exe, serial):
+                    any_checkin = True
+                total_articles += _perform_read_to_earn(adb_exe, serial, articles_target=read_articles)
+
+                after_nodes = _open_profile_screen(adb_exe, serial)
+                _, aft_tot, aft_day = _read_profile_summary(after_nodes)
+                logger.info("[%s] After mobile run  | Total: %s pts | Daily: %s", email, aft_tot or "?", aft_day or "?")
+    else:
+        any_checkin = _perform_daily_checkin(adb_exe, serial)
+        total_articles = _perform_read_to_earn(adb_exe, serial, articles_target=read_articles)
 
     if mode_norm == "bluestacks" and close_after_run:
         logger.info("%sClosing BlueStacks instance '%s'...", prefix, instance)
@@ -746,7 +900,7 @@ def run_mobile_app_tasks(
 
     return MobileAppResult(
         success=True,
-        checkin_attempted=checkin_ok,
-        articles_read=articles_read,
+        checkin_attempted=any_checkin,
+        articles_read=total_articles,
         serial=serial,
     )
