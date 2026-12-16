@@ -359,8 +359,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---- accounts ------------------------------------------------------- #
     def _add_account(self, body: dict[str, Any]) -> None:
         name = str(body.get("name", "")).strip()
-        if not name or not re.fullmatch(r"[A-Za-z0-9 _.\-@]{1,40}", name):
-            return self._error("Use 1-40 letters, numbers, spaces, or _ . - @")
+        if not name or not re.fullmatch(r"[A-Za-z0-9 _.\-@+]{1,80}", name):
+            return self._error("Use 1-80 letters, numbers, spaces, or _ . - @ +")
         with _config_lock:
             config = read_config()
             accounts = get_accounts(config)

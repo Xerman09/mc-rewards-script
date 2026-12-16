@@ -393,7 +393,11 @@ function bind() {
     e.preventDefault();
     const input = $("#add-name");
     const name = input.value.trim();
-    if (!name) return;
+    if (!name) {
+      input.focus();
+      toast("ENTER A PROFILE NAME FIRST (E.G. acc2)", "error");
+      return;
+    }
     act(async () => { await api("/api/accounts/add", { name }); input.value = ""; }, `PROFILE '${name}' ADDED`);
   });
 
