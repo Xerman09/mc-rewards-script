@@ -382,12 +382,52 @@ def _perform_daily_checkin(adb_exe: Path, serial: str) -> bool:
     return True
 
 
+def _find_news_headline_node(
+    adb_exe: Path,
+    serial: str,
+    screen_h: int,
+    seen_titles: set[str],
+) -> dict[str, object] | None:
+    """Find a real news article headline node on Bing Home, skipping Ads and Video/Reels."""
+    nodes = _dump_ui_nodes(adb_exe, serial)
+    if not nodes:
+        return None
+
+    # Collect y-bands that belong to Ads or Video/Reels so we never tap them
+    blocked_y: list[int] = []
+    for n in nodes:
+        txt = f"{n['text']} {n['desc']}".strip()
+        if re.search(r"(^|\b)(Ad|Sponsored|Promoted|Reels|Shorts|Watch now|Install)(\b|$)", txt, re.IGNORECASE):
+            blocked_y.append(int(n["cy"]))
+        elif re.fullmatch(r"\d{1,2}:\d{2}", str(n["text"]).strip()):
+            # Video duration badge (e.g. "0:45", "12:10")
+            blocked_y.append(int(n["cy"]))
+
+    min_y = int(screen_h * 0.20)
+    max_y = int(screen_h * 0.83)
+
+    for n in nodes:
+        title = str(n["text"] or "").strip()
+        cy = int(n["cy"])
+        if len(title) < 28 or cy < min_y or cy > max_y:
+            continue
+        key = title.lower()
+        if key in seen_titles:
+            continue
+        if re.match(r"^(watch|video|reel|live:|get at least|shop |save )", key):
+            continue
+        if any(abs(cy - by) < 260 for by in blocked_y):
+            continue
+        return n
+    return None
+
+
 def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
-    """Scroll the Bing app news feed and open articles to collect Read to Earn (+30 pts/day)."""
+    """Scroll the Bing app news feed and open real news articles (skipping Ads & Reels)."""
     if articles_target <= 0:
         return 0
 
-    for _ in range(2):
+    for _ in range(3):
         if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
             break
         _back(adb_exe, serial)
@@ -396,27 +436,45 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
 
     w, h = _get_screen_size(adb_exe, serial)
     read_count = 0
+    seen_titles: set[str] = set()
 
+    # Scroll past the top search bar into the news feed
     _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.25), 400)
     time.sleep(1.5)
 
-    for idx in range(articles_target):
-        logger.info("[Mobile App Read-to-Earn %d/%d] Opening news article...", idx + 1, articles_target)
-        tap_x = int(w * random.uniform(0.35, 0.65))
-        tap_y = int(h * random.uniform(0.38, 0.56))
-        _tap(adb_exe, serial, tap_x, tap_y)
-        time.sleep(random.uniform(2.5, 4.0))
+    scroll_attempts = 0
+    max_scrolls = articles_target * 3
+
+    while read_count < articles_target and scroll_attempts < max_scrolls:
+        scroll_attempts += 1
+        node = _find_news_headline_node(adb_exe, serial, h, seen_titles)
+        if node is None:
+            _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.24), 400)
+            time.sleep(1.3)
+            continue
+
+        title = str(node["text"]).strip()
+        seen_titles.add(title.lower())
+        logger.info(
+            "[Mobile App Read-to-Earn %d/%d] Opening news: '%s'",
+            read_count + 1,
+            articles_target,
+            title[:65],
+        )
+        _tap(adb_exe, serial, int(node["cx"]), int(node["cy"]))
+        time.sleep(random.uniform(3.0, 4.5))
 
         for _ in range(2):
             _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.30), 380)
-            time.sleep(random.uniform(1.8, 3.2))
+            time.sleep(random.uniform(1.8, 3.0))
 
         read_count += 1
         _back(adb_exe, serial)
         time.sleep(random.uniform(1.5, 2.5))
 
-        _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.22), 420)
-        time.sleep(random.uniform(1.2, 2.2))
+        # Scroll down to load fresh headlines
+        _swipe(adb_exe, serial, w // 2, int(h * 0.76), w // 2, int(h * 0.26), 400)
+        time.sleep(random.uniform(1.2, 2.0))
 
     logger.info("Completed %d/%d Read-to-Earn news article reads in Bing Mobile App.", read_count, articles_target)
     return read_count
