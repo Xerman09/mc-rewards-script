@@ -33,6 +33,12 @@ PORT = int(os.environ.get("MC_REWARDS_GUI_PORT", "8765"))
 SETTINGS_KEYS = {
     "headless": bool,
     "use_mobile_emulation": bool,
+    "enable_bluestacks_mobile_app": bool,
+    "bluestacks_dir": str,
+    "bluestacks_instance": str,
+    "bluestacks_adb_port": int,
+    "mobile_read_articles": int,
+    "bluestacks_close_after_run": bool,
     "goal_name": str,
     "goal_points": int,
     "batch_size_desktop": int,
@@ -168,7 +174,7 @@ class ProcessManager:
         return self.login is not None and self.login.poll() is None
 
     def start_job(self, mode: str, account: str | None, headed: bool = False) -> str | None:
-        if mode not in ("run", "daemon"):
+        if mode not in ("run", "daemon", "mobile-app"):
             return "Invalid mode."
         if self.job_running():
             return "A job is already running. Stop it first."
@@ -176,7 +182,7 @@ class ProcessManager:
             return "Finish the current sign-in first."
         args = [f"--{mode}"]
         args += ["--account", account] if account else ["--all"]
-        if headed:
+        if headed and mode != "mobile-app":
             args.append("--headed")
         target = account or "all accounts"
         self.add_log(f"[GUI] Starting {mode.upper()} for {target}...")

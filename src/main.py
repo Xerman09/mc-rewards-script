@@ -21,6 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.browser import get_or_create_page, open_browser_context, run_login_flow
 from src.dashboard import DashboardSweepResult, sweep_dashboard
+from src.mobile_app import run_mobile_app_tasks
 from src.searcher import run_search_batch
 from src.tracker import RewardsStatus, fetch_rewards_status, log_goal_progress
 
@@ -30,6 +31,12 @@ LOG_FILE_PATH = PROJECT_ROOT / "logs" / "agent.log"
 DEFAULT_CONFIG: dict[str, Any] = {
     "headless": True,
     "use_mobile_emulation": True,
+    "enable_bluestacks_mobile_app": False,
+    "bluestacks_dir": r"C:\Program Files\BlueStacks_nxt",
+    "bluestacks_instance": "Pie64",
+    "bluestacks_adb_port": 5555,
+    "mobile_read_articles": 10,
+    "bluestacks_close_after_run": False,
     "goal_name": "PHP 500 Puregold Gift Card",
     "goal_points": 11965,
     "batch_size_desktop": 4,
@@ -65,6 +72,8 @@ class AccountProfile:
     used_queries_path: Path
     llm_api_key: str = ""
     enabled: bool = True
+    bluestacks_instance: str = "Pie64"
+    bluestacks_adb_port: int = 5555
 
 
 def _sanitize_name(name: str) -> str:
@@ -127,6 +136,8 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
     default_goal_name = str(config.get("goal_name", DEFAULT_CONFIG["goal_name"]))
     default_goal_points = int(config.get("goal_points", DEFAULT_CONFIG["goal_points"]))
     default_llm_key = str(config.get("llm_api_key", "") or "")
+    default_bs_instance = str(config.get("bluestacks_instance", "Pie64"))
+    default_bs_port = int(config.get("bluestacks_adb_port", 5555))
     base_profile_dir = _resolve_path(config.get("profile_dir", "./ms_profile"))
 
     profiles: list[AccountProfile] = []
@@ -149,6 +160,8 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
                     used_queries_path=account_log_dir / "used_queries.json",
                     llm_api_key=str(item.get("llm_api_key", default_llm_key) or ""),
                     enabled=bool(item.get("enabled", True)),
+                    bluestacks_instance=str(item.get("bluestacks_instance", default_bs_instance)),
+                    bluestacks_adb_port=int(item.get("bluestacks_adb_port", default_bs_port)),
                 )
             )
     else:
@@ -163,6 +176,8 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
                 used_queries_path=PROJECT_ROOT / "logs" / "used_queries.json",
                 llm_api_key=default_llm_key,
                 enabled=True,
+                bluestacks_instance=default_bs_instance,
+                bluestacks_adb_port=default_bs_port,
             )
         )
 
@@ -300,6 +315,17 @@ def execute_single_cycle(
                 mode_label=f"{account.name}/Mobile",
                 used_queries_path=account.used_queries_path,
             )
+
+    # Phase 2b: Optional BlueStacks 5 Bing Mobile App (Check-in + Read to Earn)
+    if bool(config.get("enable_bluestacks_mobile_app", False)):
+        run_mobile_app_tasks(
+            bluestacks_dir=str(config.get("bluestacks_dir", DEFAULT_CONFIG["bluestacks_dir"])),
+            instance=account.bluestacks_instance,
+            adb_port=account.bluestacks_adb_port,
+            read_articles=int(config.get("mobile_read_articles", 10)),
+            close_after_run=bool(config.get("bluestacks_close_after_run", False)),
+            account_name=account.name,
+        )
 
     # Phase 3: Post-cycle status verification & goal tracking
     with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as check_context:
@@ -482,6 +508,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     mode_group.add_argument(
+        "--mobile-app",
+        action="store_true",
+        help="Launch BlueStacks 5 via ADB to run Bing Mobile App Daily Check-in and Read to Earn.",
+    )
+    mode_group.add_argument(
         "--list-accounts",
         action="store_true",
         help="List all accounts configured in config.json and their profile directories.",
@@ -586,6 +617,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.run:
         return run_single_pass(config, target_accounts, headless_override=headless_override)
+
+    if args.mobile_app:
+        exit_code = 0
+        for acc in target_accounts:
+            res = run_mobile_app_tasks(
+                bluestacks_dir=str(config.get("bluestacks_dir", DEFAULT_CONFIG["bluestacks_dir"])),
+                instance=acc.bluestacks_instance,
+                adb_port=acc.bluestacks_adb_port,
+                read_articles=int(config.get("mobile_read_articles", 10)),
+                close_after_run=bool(config.get("bluestacks_close_after_run", False)),
+                account_name=acc.name,
+            )
+            if not res.success:
+                exit_code = 1
+        return exit_code
 
     if args.daemon:
         run_daemon(config, target_accounts, headless_override=headless_override)

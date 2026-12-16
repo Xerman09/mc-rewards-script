@@ -1,6 +1,12 @@
 {
   "headless": true,
   "use_mobile_emulation": true,
+  "enable_bluestacks_mobile_app": false,
+  "bluestacks_dir": "C:\\Program Files\\BlueStacks_nxt",
+  "bluestacks_instance": "Pie64",
+  "bluestacks_adb_port": 5555,
+  "mobile_read_articles": 10,
+  "bluestacks_close_after_run": false,
   "goal_name": "PHP 500 Puregold Gift Card",
   "goal_points": 11965,
   "batch_size_desktop": 4,

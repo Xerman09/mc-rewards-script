@@ -158,7 +158,7 @@ function render() {
   const pill = $("#status-pill");
   pill.className = "cmd-status" + (job.running ? " running" : login.running ? " login" : "");
   if (job.running) {
-    const mode = job.mode === "daemon" ? "DAEMON" : "RUN";
+    const mode = job.mode === "daemon" ? "DAEMON" : job.mode === "mobile-app" ? "MOBILE-APP" : "RUN";
     const tgt = (job.account || "ALL").toUpperCase();
     $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
   } else if (login.running) {
@@ -171,6 +171,7 @@ function render() {
   // controls
   $("#btn-run").disabled = busy;
   $("#btn-daemon").disabled = busy;
+  $("#btn-mobile-app").disabled = busy;
   $("#btn-stop").disabled = !job.running;
 
   // selects
@@ -384,6 +385,8 @@ function bind() {
     act(() => api("/api/run", { mode: "run", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "RUN DISPATCHED"));
   $("#btn-daemon").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "daemon", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "DAEMON STARTED"));
+  $("#btn-mobile-app").addEventListener("click", () =>
+    act(() => api("/api/run", { mode: "mobile-app", account: $("#target-select").value || null }), "BLUESTACKS MOBILE APP STARTED"));
   $("#btn-stop").addEventListener("click", () => act(() => api("/api/stop", {}), "ABORT SIGNAL SENT"));
 
   $("#add-form").addEventListener("submit", (e) => {
