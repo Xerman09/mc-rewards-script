@@ -504,7 +504,7 @@ def main() -> None:
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
     url = f"http://{HOST}:{PORT}/"
-    print(f"Microsoft Rewards GUI running at {url}  (press Ctrl+C to quit)")
+    print(f"ATECH MC REWARDS GUI running at {url}  (press Ctrl+C to quit)")
     manager.add_log(f"[GUI] Control panel started at {url}")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

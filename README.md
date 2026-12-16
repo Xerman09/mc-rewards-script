@@ -1,4 +1,4 @@
-# Microsoft Rewards Automation Agent (PH Optimized)
+# ATECH MC REWARDS (PH Optimized)
 
 A background-capable Python + Playwright automation agent built to collect **100% of web-accessible Microsoft Rewards points** daily, tuned specifically for the **Philippines Member / Silver / Gold tier system** and tracking progress toward a **₱500 Puregold Gift Card (11,965 points)**.
 
