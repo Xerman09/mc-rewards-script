@@ -118,6 +118,72 @@
         </div>
       </div>
 
+      <!-- PHP Valuation / Coupon Converter -->
+      <div class="panel val-panel">
+        <div class="panel-header val-head">
+          <span class="panel-title">PHP VALUATION // COUPON CONVERTER</span>
+          <div class="val-controls">
+            <select id="coupon-preset" aria-label="Reward coupon preset">
+              <option value="puregold_500">PUREGOLD ₱500 (11,965 PTS)</option>
+              <option value="puregold_100">PUREGOLD ₱100 (2,400 PTS)</option>
+              <option value="sm_500">SM GIFT PASS ₱500 (11,965 PTS)</option>
+              <option value="sm_100">SM GIFT PASS ₱100 (2,400 PTS)</option>
+              <option value="robinsons_500">ROBINSONS ₱500 (11,965 PTS)</option>
+              <option value="grab_200">GRABGIFTS ₱200 (4,800 PTS)</option>
+              <option value="ewallet_100">GCASH / MAYA ₱100 (2,400 PTS)</option>
+              <option value="custom">CUSTOM COUPON...</option>
+            </select>
+            <label class="switch-wrap sm" title="Apply 200-point Gold monthly redemption voucher discount">
+              <input type="checkbox" id="gold-voucher" />
+              <span class="switch-track"></span>
+              <span class="micro-lbl">-200 GOLD VOUCHER</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="custom-coupon-row" class="custom-coupon hidden">
+          <div class="field-inline">
+            <label for="custom-php" class="micro-lbl">VALUE (₱)</label>
+            <input id="custom-php" type="number" min="1" step="1" value="500" />
+          </div>
+          <div class="field-inline">
+            <label for="custom-pts" class="micro-lbl">COST (PTS)</label>
+            <input id="custom-pts" type="number" min="1" step="1" value="11965" />
+          </div>
+        </div>
+
+        <div class="val-grid">
+          <div class="val-cell">
+            <span class="val-lbl">BALANCE VALUE</span>
+            <b class="val-num accent-green" id="val-total-php">₱0.00</b>
+            <small id="val-total-pts">0 PTS</small>
+          </div>
+          <div class="val-cell">
+            <span class="val-lbl">EARNED TODAY</span>
+            <b class="val-num" id="val-today-php">+₱0.00</b>
+            <small id="val-today-pts">+0 PTS</small>
+          </div>
+          <div class="val-cell">
+            <span class="val-lbl">REDEEMABLE</span>
+            <b class="val-num accent-amber" id="val-redeemable">0× ₱500</b>
+            <small id="val-next-coupon">11,965 PTS TO NEXT</small>
+          </div>
+          <div class="val-cell">
+            <span class="val-lbl">EXCHANGE RATE</span>
+            <b class="val-num" id="val-rate-1k">₱41.79</b>
+            <small id="val-rate-unit">PER 1,000 PTS</small>
+          </div>
+        </div>
+
+        <div class="val-calc">
+          <span class="micro-lbl">SIMULATE PTS</span>
+          <input id="sim-pts" type="number" min="0" step="100" placeholder="Enter points (e.g. 5000)" />
+          <span class="val-eq">=</span>
+          <span class="val-sim-out" id="sim-php">₱0.00</span>
+          <span class="val-sim-sub" id="sim-coupons"></span>
+        </div>
+      </div>
+
       <!-- Account Roster Panel -->
       <div class="panel roster-panel">
         <div class="panel-header roster-head">

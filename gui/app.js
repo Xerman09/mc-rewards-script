@@ -5,6 +5,93 @@ let state = { accounts: [], settings: {}, job: {}, login: {} };
 let toastTimer = null;
 let logCounter = 0;
 let levelFilter = "";
+let lastTotalPts = 0;
+let lastTodayPts = 0;
+
+const COUPON_PRESETS = {
+  puregold_500: { label: "Puregold ₱500", php: 500, pts: 11965 },
+  puregold_100: { label: "Puregold ₱100", php: 100, pts: 2400 },
+  sm_500: { label: "SM Gift Pass ₱500", php: 500, pts: 11965 },
+  sm_100: { label: "SM Gift Pass ₱100", php: 100, pts: 2400 },
+  robinsons_500: { label: "Robinsons ₱500", php: 500, pts: 11965 },
+  grab_200: { label: "GrabGifts ₱200", php: 200, pts: 4800 },
+  ewallet_100: { label: "GCash / Maya ₱100", php: 100, pts: 2400 },
+};
+
+const fmtPhp = (v) =>
+  "₱" + (Number(v) || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function getActiveCoupon() {
+  const key = $("#coupon-preset").value;
+  let php = 500;
+  let pts = 11965;
+  if (key === "custom") {
+    php = Math.max(1, Number($("#custom-php").value) || 500);
+    pts = Math.max(1, Number($("#custom-pts").value) || 11965);
+  } else if (COUPON_PRESETS[key]) {
+    php = COUPON_PRESETS[key].php;
+    pts = COUPON_PRESETS[key].pts;
+  }
+  const voucher = $("#gold-voucher").checked;
+  const effectivePts = voucher ? Math.max(1, pts - 200) : pts;
+  return { php, pts: effectivePts, rawPts: pts, voucher };
+}
+
+function renderValuation() {
+  const { php, pts, voucher } = getActiveCoupon();
+  const ratePerPt = php / pts;
+  const totalPhp = lastTotalPts * ratePerPt;
+  const todayPhp = lastTodayPts * ratePerPt;
+  const redeemableCount = Math.floor(lastTotalPts / pts);
+  const ptsToNext = pts - (lastTotalPts % pts);
+
+  $("#custom-coupon-row").classList.toggle("hidden", $("#coupon-preset").value !== "custom");
+  $("#val-total-php").textContent = fmtPhp(totalPhp);
+  $("#val-total-pts").textContent = `${fmt(lastTotalPts)} PTS`;
+  $("#val-today-php").textContent = `+${fmtPhp(todayPhp)}`;
+  $("#val-today-pts").textContent = `+${fmt(lastTodayPts)} PTS`;
+  $("#val-redeemable").textContent = `${redeemableCount}× ₱${fmt(php)}`;
+  $("#val-next-coupon").textContent =
+    redeemableCount > 0 && lastTotalPts % pts === 0
+      ? "READY TO REDEEM"
+      : `${fmt(ptsToNext)} PTS TO NEXT`;
+  $("#val-rate-1k").textContent = fmtPhp(ratePerPt * 1000);
+  $("#val-rate-unit").textContent = voucher ? `PER 1K PTS (${fmt(pts)} COST)` : `PER 1K PTS`;
+
+  const simRaw = $("#sim-pts").value;
+  const simPts = simRaw === "" ? lastTotalPts : Math.max(0, Number(simRaw) || 0);
+  const simPhp = simPts * ratePerPt;
+  const simCoupons = Math.floor(simPts / pts);
+  $("#sim-php").textContent = fmtPhp(simPhp);
+  $("#sim-coupons").textContent =
+    simPts > 0 ? `${simCoupons}× ₱${fmt(php)} COUPON${simCoupons === 1 ? "" : "S"}` : "";
+}
+
+function loadValuationPrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("atech_val_prefs") || "{}");
+    if (saved.preset && ($("#coupon-preset").querySelector(`option[value="${saved.preset}"]`))) {
+      $("#coupon-preset").value = saved.preset;
+    }
+    if (typeof saved.voucher === "boolean") $("#gold-voucher").checked = saved.voucher;
+    if (saved.customPhp) $("#custom-php").value = saved.customPhp;
+    if (saved.customPts) $("#custom-pts").value = saved.customPts;
+  } catch (_) { /* ignore */ }
+}
+
+function saveValuationPrefs() {
+  try {
+    localStorage.setItem(
+      "atech_val_prefs",
+      JSON.stringify({
+        preset: $("#coupon-preset").value,
+        voucher: $("#gold-voucher").checked,
+        customPhp: $("#custom-php").value,
+        customPts: $("#custom-pts").value,
+      })
+    );
+  } catch (_) { /* ignore */ }
+}
 
 // ---------------------------------------------------------------- helpers
 async function api(path, body) {
@@ -105,10 +192,13 @@ function render() {
       if (s.total_search_max > 0 && s.remaining_search_points <= 0) done++;
     }
   });
+  lastTotalPts = total;
+  lastTodayPts = today;
   $("#stat-accounts").textContent = `${enabledCount} / ${accounts.length}`;
   $("#stat-points").innerHTML = `${fmt(total)} <small>PTS</small>`;
   $("#stat-today").innerHTML = `+${fmt(today)} <small>PTS</small>`;
   $("#stat-done").textContent = `${done} / ${accounts.length}`;
+  renderValuation();
 
   // roster cards
   $("#empty").classList.toggle("hidden", accounts.length > 0);
@@ -359,8 +449,16 @@ function bind() {
       logCounter = 0;
       $("#log-count").textContent = "0 LINES";
     }));
+
+  const onValChange = () => { saveValuationPrefs(); renderValuation(); };
+  $("#coupon-preset").addEventListener("change", onValChange);
+  $("#gold-voucher").addEventListener("change", onValChange);
+  $("#custom-php").addEventListener("input", onValChange);
+  $("#custom-pts").addEventListener("input", onValChange);
+  $("#sim-pts").addEventListener("input", renderValuation);
 }
 
+loadValuationPrefs();
 bind();
 refresh();
 connectLogs();

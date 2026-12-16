@@ -487,6 +487,119 @@ input:focus {
 
 .auth-actions { display: flex; gap: 8px; }
 
+/* ── PHP Valuation / Coupon Converter ────────────────────────────── */
+.val-head { flex-wrap: wrap; }
+
+.val-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.val-controls select {
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+
+.custom-coupon {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-recessed);
+  flex-wrap: wrap;
+}
+
+.custom-coupon input {
+  width: 110px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.val-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: 1px solid var(--border);
+}
+
+@media (max-width: 720px) {
+  .val-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+.val-cell {
+  padding: 10px 12px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.val-cell:last-child { border-right: none; }
+
+.val-lbl {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-mute);
+}
+
+.val-num {
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.val-num.accent-green { color: var(--green); }
+.val-num.accent-amber { color: var(--amber); }
+
+.val-cell small {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.val-calc {
+  padding: 8px 12px;
+  background: var(--surface-recessed);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.val-calc input {
+  width: 175px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
+
+.val-eq {
+  font-family: var(--mono);
+  color: var(--text-mute);
+  font-weight: 700;
+}
+
+.val-sim-out {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.val-sim-sub {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-left: auto;
+}
+
 /* ── Account Roster ──────────────────────────────────────────────── */
 .roster-panel { flex: 1; min-height: 0; }
 .roster-head { flex-wrap: wrap; }
