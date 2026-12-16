@@ -1,0 +1,291 @@
+"""Full Microsoft Rewards dashboard sweeper for Daily Set, Streaks, Level-Up, More Activities & Punch Cards."""
+
+from __future__ import annotations
+
+import logging
+import random
+import time
+from dataclasses import dataclass
+
+from playwright.sync_api import Locator, Page
+
+from src.quizzes import solve_activity
+
+logger = logging.getLogger(__name__)
+
+REWARDS_HOME_URL = "https://rewards.bing.com/"
+
+
+@dataclass
+class DashboardSweepResult:
+    """Summary of a full Microsoft Rewards dashboard sweep."""
+
+    daily_set_completed: int = 0
+    level_up_completed: int = 0
+    more_activities_completed: int = 0
+    punch_cards_completed: int = 0
+    incomplete_remaining: int = 0
+
+    @property
+    def total_completed(self) -> int:
+        return (
+            self.daily_set_completed
+            + self.level_up_completed
+            + self.more_activities_completed
+            + self.punch_cards_completed
+        )
+
+
+def _is_card_incomplete(card: Locator) -> bool:
+    """Determine if a mee-card element represents an incomplete, clickable activity."""
+    try:
+        # Completed cards typically display a green checkmark icon
+        if card.locator(".mee-icon-SkypeCircleCheck, span[aria-label*='completed' i]").count() > 0:
+            return False
+        # Incomplete cards commonly display a plus icon (.mee-icon-AddMedium)
+        if card.locator(".mee-icon-AddMedium").count() > 0:
+            return True
+        # Fallback: check if card has a points badge and no lock/checkmark
+        text = (card.inner_text(timeout=800) or "").lower()
+        if not text:
+            return False
+        if "locked" in text or "redeem" in text or "set as goal" in text:
+            return False
+        if "points" in text or "+5" in text or "+10" in text or "+15" in text or "+30" in text:
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def _card_title(card: Locator) -> str:
+    try:
+        for sel in ("h3", ".c-heading", "a"):
+            loc = card.locator(sel).first
+            if loc.count() > 0:
+                text = " ".join((loc.inner_text(timeout=500) or "").split())
+                if text:
+                    return text[:70]
+        return " ".join((card.inner_text(timeout=500) or "").split())[:70]
+    except Exception:
+        return "Rewards Card"
+
+
+def _open_and_complete_card(page: Page, card: Locator, llm_api_key: str = "") -> bool:
+    """Click a dashboard card, solve any quiz/poll in the opened tab, wait 4-7s, and close it."""
+    title = _card_title(card)
+    context = page.context
+    pages_before = list(context.pages)
+
+    try:
+        clickable = card.locator("a").first
+        if clickable.count() == 0:
+            clickable = card
+
+        try:
+            clickable.scroll_into_view_if_needed(timeout=3000)
+        except Exception:
+            pass
+
+        logger.info("Opening dashboard card: %s", title)
+        clickable.click(timeout=6000)
+        time.sleep(random.uniform(1.5, 2.5))
+
+        new_pages = [p for p in context.pages if p not in pages_before]
+        if new_pages:
+            tab = new_pages[-1]
+            try:
+                outcome = solve_activity(tab, llm_api_key=llm_api_key)
+                wait_sec = random.uniform(4.0, 7.0)
+                logger.info("Card '%s' handled (%s); waiting %.1fs for points...", title, outcome, wait_sec)
+                time.sleep(wait_sec)
+            finally:
+                try:
+                    tab.close()
+                except Exception:
+                    pass
+        else:
+            # Card navigated in the same tab or opened a modal
+            if REWARDS_HOME_URL not in (page.url or "").lower():
+                outcome = solve_activity(page, llm_api_key=llm_api_key)
+                wait_sec = random.uniform(4.0, 7.0)
+                logger.info("Card '%s' handled in-tab (%s); waiting %.1fs...", title, outcome, wait_sec)
+                time.sleep(wait_sec)
+                page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
+            else:
+                time.sleep(random.uniform(4.0, 6.0))
+        return True
+    except Exception as exc:
+        logger.warning("Failed processing card '%s': %s", title, exc)
+        # Ensure we return to the rewards dashboard
+        try:
+            for extra in list(context.pages):
+                if extra != page:
+                    extra.close()
+        except Exception:
+            pass
+        return False
+
+
+def _sweep_card_group(
+    page: Page,
+    cards_locator: Locator,
+    group_name: str,
+    llm_api_key: str = "",
+    max_cards: int = 20,
+) -> int:
+    """Iterate through incomplete cards in a section and complete them."""
+    completed = 0
+    try:
+        total = min(cards_locator.count(), max_cards)
+    except Exception:
+        return 0
+
+    for idx in range(total):
+        try:
+            card = cards_locator.nth(idx)
+            if not card.is_visible(timeout=500):
+                continue
+            if _is_card_incomplete(card):
+                if _open_and_complete_card(page, card, llm_api_key=llm_api_key):
+                    completed += 1
+                    time.sleep(random.uniform(1.0, 2.0))
+        except Exception as exc:
+            logger.debug("Skipping %s card #%d: %s", group_name, idx, exc)
+            continue
+
+    if completed:
+        logger.info("Completed %d card(s) in %s.", completed, group_name)
+    return completed
+
+
+def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
+    """Detect and click through multi-step punch card links if available."""
+    completed = 0
+    try:
+        punch_links = page.locator("a[href*='punchcard'], a[href*='dashboard/ENPH_punchcard']")
+        hrefs: list[str] = []
+        for i in range(min(punch_links.count(), 5)):
+            href = punch_links.nth(i).get_attribute("href")
+            if href and href not in hrefs:
+                hrefs.append(href)
+
+        for href in hrefs:
+            full_url = href if href.startswith("http") else f"https://rewards.bing.com{href}"
+            logger.info("Checking punch card: %s", full_url)
+            tab = page.context.new_page()
+            try:
+                tab.goto(full_url, wait_until="domcontentloaded", timeout=20000)
+                time.sleep(random.uniform(1.5, 2.5))
+                step_buttons = tab.locator("a.offer-cta, button.offer-cta, .punchcard-row a")
+                step_count = min(step_buttons.count(), 6)
+                for j in range(step_count):
+                    btn = step_buttons.nth(j)
+                    try:
+                        if btn.is_visible(timeout=500):
+                            btn.click(timeout=4000)
+                            time.sleep(random.uniform(3.0, 5.0))
+                            # Close any child tab opened by punch card step
+                            while len(page.context.pages) > 2:
+                                child = page.context.pages[-1]
+                                solve_activity(child, llm_api_key=llm_api_key)
+                                time.sleep(random.uniform(3.0, 5.0))
+                                child.close()
+                            completed += 1
+                    except Exception:
+                        continue
+            except Exception as exc:
+                logger.debug("Punch card error on %s: %s", full_url, exc)
+            finally:
+                try:
+                    tab.close()
+                except Exception:
+                    pass
+    except Exception as exc:
+        logger.debug("Punch card scan skipped: %s", exc)
+    return completed
+
+
+def _count_incomplete_cards(page: Page) -> int:
+    """Count remaining incomplete mee-card items on the dashboard."""
+    remaining = 0
+    try:
+        cards = page.locator("mee-card")
+        for i in range(min(cards.count(), 40)):
+            card = cards.nth(i)
+            if card.is_visible(timeout=200) and _is_card_incomplete(card):
+                remaining += 1
+    except Exception:
+        pass
+    return remaining
+
+
+def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
+    """Sweep Daily Set, Level-Up tasks, More Activities, and Punch Cards on rewards.bing.com."""
+    logger.info("Navigating to Microsoft Rewards dashboard for full activity sweep...")
+    page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=30000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=12000)
+    except Exception:
+        pass
+    time.sleep(random.uniform(1.5, 2.5))
+
+    result = DashboardSweepResult()
+
+    # 1. Daily Set & Streak Protection (prioritize first 3 Daily Set cards)
+    daily_set_cards = page.locator("#daily-sets mee-card, mee-card-group#daily-sets mee-card")
+    if daily_set_cards.count() > 0:
+        result.daily_set_completed = _sweep_card_group(
+            page,
+            daily_set_cards,
+            "Daily Set",
+            llm_api_key=llm_api_key,
+            max_cards=6,
+        )
+
+    # 2. Monthly Tier Level-Up Activities (for reaching/maintaining Gold tier)
+    level_up_cards = page.locator(
+        "mee-card:has-text('Gold'), mee-card:has-text('Silver'), "
+        "mee-card:has-text('Level'), mee-card:has-text('streak'), mee-card:has-text('puzzle')"
+    )
+    if level_up_cards.count() > 0:
+        result.level_up_completed = _sweep_card_group(
+            page,
+            level_up_cards,
+            "Level-Up & Streak Tasks",
+            llm_api_key=llm_api_key,
+            max_cards=10,
+        )
+
+    # 3. More Activities & Promotional Tiles
+    more_cards = page.locator("#more-activities mee-card, mee-card")
+    result.more_activities_completed = _sweep_card_group(
+        page,
+        more_cards,
+        "More Activities & Promo Tiles",
+        llm_api_key=llm_api_key,
+        max_cards=30,
+    )
+
+    # 4. Punch Cards
+    result.punch_cards_completed = _sweep_punch_cards(page, llm_api_key=llm_api_key)
+
+    # Reload dashboard to count any remaining incomplete cards
+    try:
+        page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
+        time.sleep(random.uniform(1.5, 2.5))
+        result.incomplete_remaining = _count_incomplete_cards(page)
+    except Exception:
+        result.incomplete_remaining = 0
+
+    logger.info(
+        "Dashboard sweep complete | Completed: %d (Daily Set: %d, Level-Up: %d, More: %d, Punch Cards: %d) | "
+        "Incomplete remaining: %d",
+        result.total_completed,
+        result.daily_set_completed,
+        result.level_up_completed,
+        result.more_activities_completed,
+        result.punch_cards_completed,
+        result.incomplete_remaining,
+    )
+    return result
