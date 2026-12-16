@@ -416,7 +416,9 @@ def _find_news_headline_node(
         key = title.lower()
         if key in seen_titles:
             continue
-        if re.match(r"^(watch|video|reel|live:|get at least|shop |save )", key):
+        if re.match(r"^(watch|video|reel|live:|get at least|shop |save |photos?:|gallery)", key):
+            continue
+        if re.search(r"\b(caught on camera|in photos|photo gallery|slideshow)\b", key):
             continue
         if any(abs(cy - by) < 260 for by in blocked_y):
             continue
@@ -515,26 +517,43 @@ def _count_blue_pill_pixels(png_bytes: bytes) -> int:
     return blue_count
 
 
-def _check_read_to_earn_incomplete(adb_exe: Path, serial: str) -> bool | None:
-    """Open Rewards tab, scroll to Daily activities, and check if 'Read to earn' still shows the blue pill.
+def _check_read_to_earn_incomplete(
+    adb_exe: Path,
+    serial: str,
+    *,
+    already_on_rewards: bool = False,
+) -> bool | None:
+    """Scroll to Daily activities on Rewards tab and check if 'Read to earn' still shows the blue pill.
 
+    Avoids force-stopping Bing when we can navigate via the Rewards tab directly.
     Returns True if still incomplete (e.g. 18/30), False if completed (30 checkmark), or None if unknown.
     """
-    _run_adb(adb_exe, ["shell", "am", "force-stop", "com.microsoft.bing"], serial=serial, timeout=10)
-    time.sleep(0.8)
-    _run_adb(
-        adb_exe,
-        ["shell", "monkey", "-p", "com.microsoft.bing", "-c", "android.intent.category.LAUNCHER", "1"],
-        serial=serial,
-        timeout=15,
-    )
-    time.sleep(3.8)
-    if not _tap_matching_node(adb_exe, serial, (r"\bRewards\b", r"Rewards balance", r"Microsoft Rewards")):
-        return None
-    time.sleep(3.5)
+    if not already_on_rewards:
+        # Try returning to Home -> Rewards without restarting Bing
+        for _ in range(3):
+            if _tap_matching_node(adb_exe, serial, (r"^Home$",)):
+                break
+            _back(adb_exe, serial)
+            time.sleep(0.6)
+        time.sleep(1.0)
+        if not _tap_matching_node(adb_exe, serial, (r"\bRewards\b", r"Rewards balance", r"Microsoft Rewards")):
+            # Fallback: relaunch Bing cleanly if Rewards button was scrolled off-screen
+            _run_adb(adb_exe, ["shell", "am", "force-stop", "com.microsoft.bing"], serial=serial, timeout=10)
+            time.sleep(0.6)
+            _run_adb(
+                adb_exe,
+                ["shell", "monkey", "-p", "com.microsoft.bing", "-c", "android.intent.category.LAUNCHER", "1"],
+                serial=serial,
+                timeout=15,
+            )
+            time.sleep(3.5)
+            if not _tap_matching_node(adb_exe, serial, (r"\bRewards\b", r"Rewards balance", r"Microsoft Rewards")):
+                return None
+        time.sleep(2.8)
+
     w, h = _get_screen_size(adb_exe, serial)
-    _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.22), 340)
-    time.sleep(1.5)
+    _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.22), 300)
+    time.sleep(1.1)
     png = _capture_png_bytes(adb_exe, serial)
     blue = _count_blue_pill_pixels(png)
     if blue < 0:
@@ -554,19 +573,26 @@ def _read_news_batch(
     count: int,
     seen_titles: set[str],
     total_so_far: int,
+    *,
+    tap_rte_card_first: bool = False,
 ) -> int:
-    """Read `count` real news articles on the Bing Home feed, skipping Ads & Reels."""
-    for _ in range(3):
-        if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
-            break
-        _back(adb_exe, serial)
-        time.sleep(0.8)
-    time.sleep(1.5)
-
+    """Read `count` real news articles on the Bing news feed, skipping Ads, Reels & Slideshows."""
     w, h = _get_screen_size(adb_exe, serial)
+    if tap_rte_card_first:
+        # Tap the 'Read to earn' card directly from the scrolled Rewards tab
+        _tap(adb_exe, serial, int(w * 0.50), int(h * 0.285))
+        time.sleep(2.0)
+    else:
+        for _ in range(3):
+            if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
+                break
+            _back(adb_exe, serial)
+            time.sleep(0.6)
+        time.sleep(1.2)
+
     # Scroll past the top search bar into the news feed
-    _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.25), 320)
-    time.sleep(1.0)
+    _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.28), 280)
+    time.sleep(0.8)
 
     read_this_batch = 0
     scroll_attempts = 0
@@ -576,8 +602,8 @@ def _read_news_batch(
         scroll_attempts += 1
         node = _find_news_headline_node(adb_exe, serial, h, seen_titles)
         if node is None:
-            _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.24), 320)
-            time.sleep(0.9)
+            _swipe(adb_exe, serial, w // 2, int(h * 0.78), w // 2, int(h * 0.26), 280)
+            time.sleep(0.7)
             continue
 
         title = str(node["text"]).strip()
@@ -588,53 +614,62 @@ def _read_news_batch(
             title[:65],
         )
         _tap(adb_exe, serial, int(node["cx"]), int(node["cy"]))
-        time.sleep(random.uniform(2.8, 3.8))
+        time.sleep(random.uniform(2.2, 2.9))
 
-        _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.28), 320)
-        time.sleep(random.uniform(1.4, 2.0))
+        _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.28), 280)
+        time.sleep(random.uniform(0.9, 1.3))
 
         read_this_batch += 1
         _back(adb_exe, serial)
-        time.sleep(random.uniform(0.9, 1.3))
+        time.sleep(random.uniform(0.7, 1.0))
 
-        _swipe(adb_exe, serial, w // 2, int(h * 0.76), w // 2, int(h * 0.26), 320)
-        time.sleep(random.uniform(0.8, 1.2))
+        # Moderate scroll so we don't skip eligible headlines right below
+        _swipe(adb_exe, serial, w // 2, int(h * 0.70), w // 2, int(h * 0.34), 280)
+        time.sleep(random.uniform(0.6, 0.9))
 
     return read_this_batch
 
 
 def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
-    """Read Bing app news articles and verify Rewards shows Read-to-Earn complete (30/30)."""
+    """Read Bing app news articles efficiently and verify Rewards shows Read-to-Earn complete (30/30)."""
     if articles_target <= 0:
         return 0
 
     seen_titles: set[str] = set()
     total_read = 0
-    max_total_articles = max(articles_target + 12, 22)
+    max_total_articles = max(articles_target + 10, 20)
 
-    # Check if already complete before reading
-    pre_check = _check_read_to_earn_incomplete(adb_exe, serial)
+    # We are already on the Rewards tab right after _perform_daily_checkin()
+    pre_check = _check_read_to_earn_incomplete(adb_exe, serial, already_on_rewards=True)
     if pre_check is False:
         logger.info("Read to Earn is already 30/30 complete for today! Skipping news reads.")
         return 0
 
-    # First batch: if pre-check showed incomplete, read initial batch (or 4 at a time on follow-ups)
-    batch_size = min(articles_target, 6)
+    # First batch: read full target (10) right away from the Read-to-Earn card, then 3-article top-ups if needed
+    batch_size = articles_target
+    use_rte_card = pre_check is True
     while total_read < max_total_articles:
-        done = _read_news_batch(adb_exe, serial, batch_size, seen_titles, total_read)
+        done = _read_news_batch(
+            adb_exe,
+            serial,
+            batch_size,
+            seen_titles,
+            total_read,
+            tap_rte_card_first=use_rte_card,
+        )
         total_read += done
         if done == 0:
             break
 
-        still_incomplete = _check_read_to_earn_incomplete(adb_exe, serial)
+        still_incomplete = _check_read_to_earn_incomplete(adb_exe, serial, already_on_rewards=False)
         if still_incomplete is False:
             logger.info("Verified Read to Earn is 100%% complete (30/30) after %d article(s)!", total_read)
             break
         if still_incomplete is None and total_read >= articles_target:
             break
 
-        # Read 4 more articles and re-verify
-        batch_size = min(4, max_total_articles - total_read)
+        use_rte_card = still_incomplete is True
+        batch_size = min(3, max_total_articles - total_read)
 
     logger.info("Finished Read-to-Earn session (%d article(s) read).", total_read)
     return total_read
