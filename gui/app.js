@@ -158,7 +158,14 @@ function render() {
   const pill = $("#status-pill");
   pill.className = "cmd-status" + (job.running ? " running" : login.running ? " login" : "");
   if (job.running) {
-    const mode = job.mode === "daemon" ? "DAEMON" : job.mode === "mobile-app" ? "MOBILE-APP" : "RUN";
+    const mode =
+      job.mode === "daemon"
+        ? "DAEMON"
+        : job.mode === "mobile-app"
+          ? "MOBILE-APP"
+          : job.mode === "referral-search"
+            ? "REF-SEARCH"
+            : "RUN";
     const tgt = (job.account || "ALL").toUpperCase();
     $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
   } else if (login.running) {
@@ -171,6 +178,7 @@ function render() {
   // controls
   $("#btn-run").disabled = busy;
   $("#btn-daemon").disabled = busy;
+  $("#btn-ref-search").disabled = busy;
   $("#btn-mobile-app").disabled = busy;
   $("#btn-stop").disabled = !job.running;
 
@@ -243,10 +251,17 @@ function cardHtml(a, busy) {
 
   const refDone = Number(a.referral_searches_today) || 0;
   const refTarget = Number(a.referral_daily_searches) || 0;
+  const refMet = refTarget > 0 && refDone >= refTarget;
+  const refRunBtn = !refMet && refTarget > 0
+    ? `<button class="btn primary ref-run-btn" data-act="ref-search" ${busy || !a.enabled ? "disabled" : ""} title="Run remaining referral searches in cooldown-safe batches">FINISH REF</button>`
+    : "";
   const refStrip = a.referred_by
-    ? `<div class="ref-strip ${refTarget > 0 && refDone >= refTarget ? "met" : ""}">
-         <span>REFERRAL QUOTA (${esc(a.referred_by)})</span>
-         <span>${refDone} / ${refTarget} SEARCHES</span>
+    ? `<div class="ref-strip ${refMet ? "met" : ""}">
+         <span>REFERRAL (${esc(a.referred_by)})</span>
+         <div class="ref-strip-right">
+           <span>${refDone}/${refTarget}</span>
+           ${refRunBtn}
+         </div>
        </div>`
     : "";
 
@@ -421,6 +436,8 @@ function bind() {
     act(() => api("/api/run", { mode: "run", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "RUN DISPATCHED"));
   $("#btn-daemon").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "daemon", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "DAEMON STARTED"));
+  $("#btn-ref-search").addEventListener("click", () =>
+    act(() => api("/api/run", { mode: "referral-search", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "REFERRAL SEARCH STARTED"));
   $("#btn-mobile-app").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "mobile-app", account: $("#target-select").value || null }), "MOBILE APP ADB STARTED"));
   $("#btn-stop").addEventListener("click", () => act(() => api("/api/stop", {}), "ABORT SIGNAL SENT"));
@@ -444,6 +461,7 @@ function bind() {
     const actName = btn.dataset.act;
     if (actName === "login") act(() => api("/api/login/start", { name }), `AUTH BROWSER OPENED FOR ${name}`);
     else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `RUN DISPATCHED: ${name}`);
+    else if (actName === "ref-search") act(() => api("/api/run", { mode: "referral-search", account: name, headed: $("#headed-check").checked }), `REFERRAL SEARCH STARTED: ${name}`);
     else if (actName === "rename") {
       const next = prompt(`Rename profile "${name}" to:`, name);
       if (next === null) return;

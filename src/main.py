@@ -553,6 +553,131 @@ def run_daemon(
     logger.info(READ_TO_EARN_REMINDER)
 
 
+def run_referral_search_loop(
+    config: dict[str, Any],
+    accounts: list[AccountProfile],
+    *,
+    headless_override: bool | None = None,
+) -> int:
+    """Run cooldown-safe search batches (skipping dashboard sweep) until referral quotas are met."""
+    headless = bool(config.get("headless", True)) if headless_override is None else headless_override
+    use_mobile = bool(config.get("use_mobile_emulation", True))
+    organic_chance = float(config.get("organic_click_chance", 0.35))
+    min_delay = float(config.get("min_delay_sec", 6))
+    max_delay = float(config.get("max_delay_sec", 14))
+    desktop_batch_limit = int(config.get("batch_size_desktop", 4))
+    mobile_batch_limit = int(config.get("batch_size_mobile", 4))
+    cooldown_min = float(config.get("cooldown_minutes", 20))
+    jitter_min = float(config.get("cooldown_jitter_minutes", 5))
+
+    referred = [a for a in accounts if a.referred_by and a.referral_daily_searches > 0]
+    if not referred:
+        logger.warning("No referred accounts with a daily referral search quota selected.")
+        return 0
+
+    logger.info(
+        "Starting dedicated referral search runner for: [%s] (cooldown=%.1f +/- %.1f min).",
+        ", ".join(a.name for a in referred),
+        cooldown_min,
+        jitter_min,
+    )
+
+    cycle = 0
+    while True:
+        cycle += 1
+        pending = [a for a in referred if get_daily_searches_done(a) < a.referral_daily_searches]
+        if not pending:
+            logger.info("All referral search quotas are 100%% complete for today!")
+            return 0
+
+        logger.info(
+            "=== Referral Search Cycle %d | Pending: %s ===",
+            cycle,
+            ", ".join(f"{a.name} ({get_daily_searches_done(a)}/{a.referral_daily_searches})" for a in pending),
+        )
+
+        for idx, account in enumerate(pending):
+            done_so_far = get_daily_searches_done(account)
+            remaining = max(0, account.referral_daily_searches - done_so_far)
+            if remaining <= 0:
+                continue
+
+            if use_mobile and mobile_batch_limit > 0 and remaining > 1:
+                desktop_target = (remaining + 1) // 2
+                desktop_count = min(desktop_batch_limit, desktop_target)
+                mobile_count = min(mobile_batch_limit, max(0, remaining - desktop_count))
+            else:
+                desktop_count = min(desktop_batch_limit, remaining)
+                mobile_count = 0
+
+            try:
+                if desktop_count > 0:
+                    with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as ctx:
+                        page = get_or_create_page(ctx)
+                        done_d = run_search_batch(
+                            page,
+                            batch_size=desktop_count,
+                            organic_click_chance=organic_chance,
+                            min_delay_sec=min_delay,
+                            max_delay_sec=max_delay,
+                            mode_label=f"{account.name}/Ref-Desktop",
+                            used_queries_path=account.used_queries_path,
+                        )
+                        record_daily_searches(account, done_d)
+
+                if mobile_count > 0:
+                    with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=True) as mob_ctx:
+                        mob_page = get_or_create_page(mob_ctx)
+                        done_m = run_search_batch(
+                            mob_page,
+                            batch_size=mobile_count,
+                            organic_click_chance=organic_chance,
+                            min_delay_sec=min_delay,
+                            max_delay_sec=max_delay,
+                            mode_label=f"{account.name}/Ref-Mobile",
+                            used_queries_path=account.used_queries_path,
+                        )
+                        record_daily_searches(account, done_m)
+
+                now_done = get_daily_searches_done(account)
+                logger.info(
+                    "[%s] Referral search progress: %d / %d (referred by '%s').",
+                    account.name,
+                    now_done,
+                    account.referral_daily_searches,
+                    account.referred_by,
+                )
+            except KeyboardInterrupt:
+                logger.info("Referral search runner stopped by user.")
+                return 0
+            except Exception as exc:
+                logger.exception("[%s] Referral search batch error: %s", account.name, exc)
+
+            if idx < len(pending) - 1:
+                try:
+                    _stagger_between_accounts(config, pending[idx + 1].name)
+                except KeyboardInterrupt:
+                    logger.info("Referral search runner stopped between accounts.")
+                    return 0
+
+        still_pending = [a for a in referred if get_daily_searches_done(a) < a.referral_daily_searches]
+        if not still_pending:
+            logger.info("All referral search quotas are 100%% complete for today!")
+            return 0
+
+        sleep_minutes = max(1.0, cooldown_min + random.uniform(-jitter_min, jitter_min))
+        logger.info(
+            "Referral searches remaining (%s). Sleeping %.1f minutes before next batch...",
+            ", ".join(f"{a.name}: {get_daily_searches_done(a)}/{a.referral_daily_searches}" for a in still_pending),
+            sleep_minutes,
+        )
+        try:
+            time.sleep(sleep_minutes * 60.0)
+        except KeyboardInterrupt:
+            logger.info("Referral search runner interrupted during cooldown. Exiting cleanly.")
+            return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -587,6 +712,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--mobile-app",
         action="store_true",
         help="Launch BlueStacks 5 via ADB to run Bing Mobile App Daily Check-in and Read to Earn.",
+    )
+    mode_group.add_argument(
+        "--referral-search",
+        action="store_true",
+        help="Run cooldown-safe Bing search batches until referral daily search quotas are 100%% complete.",
     )
     mode_group.add_argument(
         "--list-accounts",
@@ -710,6 +840,9 @@ def main(argv: list[str] | None = None) -> int:
             if not res.success:
                 exit_code = 1
         return exit_code
+
+    if args.referral_search:
+        return run_referral_search_loop(config, target_accounts, headless_override=headless_override)
 
     if args.daemon:
         run_daemon(config, target_accounts, headless_override=headless_override)
