@@ -573,22 +573,15 @@ def _read_news_batch(
     count: int,
     seen_titles: set[str],
     total_so_far: int,
-    *,
-    tap_rte_card_first: bool = False,
 ) -> int:
-    """Read `count` real news articles on the Bing news feed, skipping Ads, Reels & Slideshows."""
+    """Read `count` real news articles on the Bing Home feed, skipping Ads, Reels & Slideshows."""
     w, h = _get_screen_size(adb_exe, serial)
-    if tap_rte_card_first:
-        # Tap the 'Read to earn' card directly from the scrolled Rewards tab
-        _tap(adb_exe, serial, int(w * 0.50), int(h * 0.285))
-        time.sleep(2.0)
-    else:
-        for _ in range(3):
-            if _tap_matching_node(adb_exe, serial, (r"^Home$", r"^News$", r"^Discover$")):
-                break
-            _back(adb_exe, serial)
-            time.sleep(0.6)
-        time.sleep(1.2)
+    for _ in range(3):
+        if _tap_matching_node(adb_exe, serial, (r"^Home$",)):
+            break
+        _back(adb_exe, serial)
+        time.sleep(0.6)
+    time.sleep(1.5)
 
     # Scroll past the top search bar into the news feed
     _swipe(adb_exe, serial, w // 2, int(h * 0.75), w // 2, int(h * 0.28), 280)
@@ -645,9 +638,8 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         logger.info("Read to Earn is already 30/30 complete for today! Skipping news reads.")
         return 0
 
-    # First batch: read full target (10) right away from the Read-to-Earn card, then 3-article top-ups if needed
+    # First batch: read full target (10) on the Bing Home news feed, then 3-article top-ups if needed
     batch_size = articles_target
-    use_rte_card = pre_check is True
     while total_read < max_total_articles:
         done = _read_news_batch(
             adb_exe,
@@ -655,7 +647,6 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
             batch_size,
             seen_titles,
             total_read,
-            tap_rte_card_first=use_rte_card,
         )
         total_read += done
         if done == 0:
@@ -668,7 +659,6 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         if still_incomplete is None and total_read >= articles_target:
             break
 
-        use_rte_card = still_incomplete is True
         batch_size = min(3, max_total_articles - total_read)
 
     logger.info("Finished Read-to-Earn session (%d article(s) read).", total_read)
