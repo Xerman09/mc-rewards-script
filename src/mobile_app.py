@@ -720,8 +720,17 @@ def _read_profile_summary(nodes: list[dict[str, object]]) -> tuple[str, str, str
     return email, total_pts, daily_pts
 
 
-def _open_accounts_screen(adb_exe: Path, serial: str) -> tuple[str, list[str], list[dict[str, object]]]:
-    """Open Bing's Accounts screen and return (active_email, other_emails, nodes)."""
+def _open_accounts_screen(
+    adb_exe: Path,
+    serial: str,
+    *,
+    discover_all: bool = True,
+) -> tuple[str, list[str], list[dict[str, object]]]:
+    """Open Bing's Accounts screen and return (active_email, other_emails, current_nodes).
+
+    When `discover_all=True`, scrolls down the Accounts list until 'Add account' is visible
+    (or no new emails appear) so 9+ saved accounts are all discovered.
+    """
     nodes = _open_profile_screen(adb_exe, serial)
     # Tap the signed-in email row to open Accounts
     email_nodes = [n for n in nodes if "@" in str(n["text"] or "") and "." in str(n["text"] or "")]
@@ -738,44 +747,77 @@ def _open_accounts_screen(adb_exe: Path, serial: str) -> tuple[str, list[str], l
 
     active_email = ""
     other_emails: list[str] = []
-    for n in acc_nodes:
-        t = str(n["text"] or "").strip()
-        if "@" not in t or "." not in t:
-            continue
-        if int(n["cy"]) < switch_y and not active_email:
-            active_email = t
-        elif t.lower() != active_email.lower() and t not in other_emails:
-            other_emails.append(t)
+    seen_lower: set[str] = set()
+
+    def _collect(node_list: list[dict[str, object]], first_page: bool) -> int:
+        nonlocal active_email
+        added = 0
+        for n in node_list:
+            t = str(n["text"] or "").strip()
+            if "@" not in t or "." not in t:
+                continue
+            low = t.lower()
+            if first_page and int(n["cy"]) < switch_y and not active_email:
+                active_email = t
+                seen_lower.add(low)
+                continue
+            if low not in seen_lower:
+                seen_lower.add(low)
+                other_emails.append(t)
+                added += 1
+        return added
+
+    _collect(acc_nodes, first_page=True)
+
+    if discover_all:
+        w, h = _get_screen_size(adb_exe, serial)
+        for _ in range(6):
+            if any(str(n["text"] or "").strip().lower() == "add account" for n in acc_nodes):
+                break
+            _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.30), 320)
+            time.sleep(1.0)
+            acc_nodes = _dump_ui_nodes(adb_exe, serial)
+            if _collect(acc_nodes, first_page=False) == 0:
+                break
 
     return active_email, other_emails, acc_nodes
 
 
 def _switch_to_phone_account(adb_exe: Path, serial: str, target_email: str) -> bool:
-    """Switch the active Microsoft account inside the Bing Android app."""
-    active_email, _, acc_nodes = _open_accounts_screen(adb_exe, serial)
+    """Switch the active Microsoft account inside the Bing Android app (scrolls list if needed)."""
+    active_email, _, acc_nodes = _open_accounts_screen(adb_exe, serial, discover_all=False)
     if active_email.lower() == target_email.lower():
         logger.info("Bing app is already signed into %s.", target_email)
         _back(adb_exe, serial)
         time.sleep(1.0)
         return True
 
-    for n in acc_nodes:
-        if str(n["text"] or "").strip().lower() == target_email.lower():
-            logger.info("Switching Bing Mobile App account: %s -> %s", active_email or "current", target_email)
-            _tap(adb_exe, serial, int(n["cx"]), int(n["cy"]))
-            time.sleep(1.2)
-            # Tap 'Switch now' confirmation button at bottom-right of Accounts screen
-            switched = _tap_matching_node(adb_exe, serial, (r"^Switch now$", r"^Switch$", r"^Continue$"))
-            if not switched:
-                logger.warning("Could not find 'Switch now' button after selecting %s.", target_email)
-                return False
-            time.sleep(5.0)
-            # Dismiss any optional post-switch prompt
-            _tap_matching_node(adb_exe, serial, (r"^Not now$", r"^Skip$", r"^Maybe later$", r"^Got it$"))
-            time.sleep(1.0)
-            return True
+    w, h = _get_screen_size(adb_exe, serial)
+    for attempt in range(7):
+        for n in acc_nodes:
+            if str(n["text"] or "").strip().lower() == target_email.lower():
+                cy = int(n["cy"])
+                # Avoid tapping underneath the bottom action bar ('Remove account' / 'Switch now')
+                if cy > int(h * 0.84):
+                    break
+                logger.info("Switching Bing Mobile App account: %s -> %s", active_email or "current", target_email)
+                _tap(adb_exe, serial, int(n["cx"]), cy)
+                time.sleep(1.2)
+                switched = _tap_matching_node(adb_exe, serial, (r"^Switch now$", r"^Switch$", r"^Continue$"))
+                if not switched:
+                    logger.warning("Could not find 'Switch now' button after selecting %s.", target_email)
+                    return False
+                time.sleep(5.0)
+                _tap_matching_node(adb_exe, serial, (r"^Not now$", r"^Skip$", r"^Maybe later$", r"^Got it$"))
+                time.sleep(1.0)
+                return True
 
-    logger.warning("Account '%s' not found on Bing Accounts screen.", target_email)
+        if attempt < 6:
+            _swipe(adb_exe, serial, w // 2, int(h * 0.72), w // 2, int(h * 0.32), 320)
+            time.sleep(1.0)
+            acc_nodes = _dump_ui_nodes(adb_exe, serial)
+
+    logger.warning("Account '%s' not found on Bing Accounts screen after scrolling.", target_email)
     return False
 
 
