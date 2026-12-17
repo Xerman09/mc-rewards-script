@@ -460,6 +460,50 @@ def run_single_pass(
     return 1 if any_unauthenticated else 0
 
 
+def sync_accounts_status(
+    config: dict[str, Any],
+    accounts: list[AccountProfile],
+    *,
+    headless_override: bool | None = None,
+) -> int:
+    """Fast status-only sync: read latest points, tier, and caps without running tasks or searches."""
+    headless = bool(config.get("headless", True)) if headless_override is None else headless_override
+    any_unauthenticated = False
+    logger.info("Syncing live points for %d account(s)...", len(accounts))
+
+    for idx, account in enumerate(accounts, start=1):
+        logger.info("[%d/%d] Syncing account '%s'...", idx, len(accounts), account.name)
+        try:
+            with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as ctx:
+                page = get_or_create_page(ctx)
+                status = fetch_rewards_status(page)
+                if not status.is_authenticated:
+                    logger.error(
+                        "[%s] Session is not authenticated. Re-sign in with --account %s --login.",
+                        account.name,
+                        account.name,
+                    )
+                    write_account_status(account, {"authenticated": False})
+                    any_unauthenticated = True
+                    continue
+                summary = log_goal_progress(
+                    status,
+                    goal_name=account.goal_name,
+                    goal_points=account.goal_points,
+                    history_path=account.goal_history_path,
+                    account_name=account.name,
+                )
+                summary["authenticated"] = True
+                summary["referral_searches_done"] = get_daily_searches_done(account)
+                summary["referral_searches_target"] = account.referral_daily_searches if account.referred_by else 0
+                write_account_status(account, summary)
+        except Exception as exc:
+            logger.warning("[%s] Sync failed: %s", account.name, exc)
+
+    logger.info("Points sync complete for %d account(s).", len(accounts))
+    return 1 if any_unauthenticated else 0
+
+
 def run_daemon(
     config: dict[str, Any],
     accounts: list[AccountProfile],
@@ -719,6 +763,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run cooldown-safe Bing search batches until referral daily search quotas are 100%% complete.",
     )
     mode_group.add_argument(
+        "--sync",
+        action="store_true",
+        help="Refresh live points, tier, and daily caps for selected account(s) without running tasks or searches.",
+    )
+    mode_group.add_argument(
         "--list-accounts",
         action="store_true",
         help="List all accounts configured in config.json and their profile directories.",
@@ -855,6 +904,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.referral_search:
         return run_referral_search_loop(config, target_accounts, headless_override=headless_override)
+
+    if args.sync:
+        return sync_accounts_status(config, target_accounts, headless_override=headless_override)
 
     if args.daemon:
         run_daemon(config, target_accounts, headless_override=headless_override)

@@ -165,7 +165,9 @@ function render() {
           ? "MOBILE-APP"
           : job.mode === "referral-search"
             ? "REF-SEARCH"
-            : "RUN";
+            : job.mode === "sync"
+              ? "SYNC"
+              : "RUN";
     const tgt = (job.account || "ALL").toUpperCase();
     $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
   } else if (login.running) {
@@ -180,6 +182,7 @@ function render() {
   $("#btn-daemon").disabled = busy;
   $("#btn-ref-search").disabled = busy;
   $("#btn-mobile-app").disabled = busy;
+  $("#btn-sync").disabled = busy;
   $("#btn-stop").disabled = !job.running;
 
   // selects
@@ -440,6 +443,8 @@ function bind() {
     act(() => api("/api/run", { mode: "referral-search", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "REFERRAL SEARCH STARTED"));
   $("#btn-mobile-app").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "mobile-app", account: $("#target-select").value || null }), "MOBILE APP ADB STARTED"));
+  $("#btn-sync").addEventListener("click", () =>
+    act(() => api("/api/run", { mode: "sync", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "SYNCING ACCOUNT POINTS..."));
   $("#btn-stop").addEventListener("click", () => act(() => api("/api/stop", {}), "ABORT SIGNAL SENT"));
 
   $("#add-form").addEventListener("submit", (e) => {
