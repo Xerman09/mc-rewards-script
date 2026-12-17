@@ -763,7 +763,13 @@ def _switch_to_phone_account(adb_exe: Path, serial: str, target_email: str) -> b
         if str(n["text"] or "").strip().lower() == target_email.lower():
             logger.info("Switching Bing Mobile App account: %s -> %s", active_email or "current", target_email)
             _tap(adb_exe, serial, int(n["cx"]), int(n["cy"]))
-            time.sleep(4.5)
+            time.sleep(1.2)
+            # Tap 'Switch now' confirmation button at bottom-right of Accounts screen
+            switched = _tap_matching_node(adb_exe, serial, (r"^Switch now$", r"^Switch$", r"^Continue$"))
+            if not switched:
+                logger.warning("Could not find 'Switch now' button after selecting %s.", target_email)
+                return False
+            time.sleep(5.0)
             # Dismiss any optional post-switch prompt
             _tap_matching_node(adb_exe, serial, (r"^Not now$", r"^Skip$", r"^Maybe later$", r"^Got it$"))
             time.sleep(1.0)
@@ -863,6 +869,14 @@ def run_mobile_app_tasks(
                 prof_nodes = _open_profile_screen(adb_exe, serial)
                 _, tot_pts, day_pts = _read_profile_summary(prof_nodes)
                 logger.info("[%s] Before mobile run | Total: %s pts | Daily: %s", email, tot_pts or "?", day_pts or "?")
+
+                # If Profile already shows full daily points (e.g. 75/75), skip straight to next account
+                if "/" in day_pts:
+                    parts = day_pts.split("/", 1)
+                    if parts[0].strip().isdigit() and parts[1].strip().isdigit():
+                        if int(parts[1].strip()) > 0 and int(parts[0].strip()) >= int(parts[1].strip()):
+                            logger.info("[%s] Daily mobile points already %s — skipping to next account.", email, day_pts)
+                            continue
 
                 # Return to Home so _perform_daily_checkin taps Rewards cleanly
                 _tap_matching_node(adb_exe, serial, (r"^Home$",))
