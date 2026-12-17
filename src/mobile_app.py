@@ -654,28 +654,33 @@ def _check_profile_daily_incomplete(adb_exe: Path, serial: str) -> tuple[bool | 
 
 
 def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
-    """Read Bing app news articles and verify Profile Daily points reach 100% (or +30 Read-to-Earn)."""
+    """Verify Read-to-Earn is actually incomplete before reading news, then read until complete."""
     if articles_target <= 0:
         return 0
 
     seen_titles: set[str] = set()
     total_read = 0
-    max_total_articles = max(articles_target + 10, 20)
+    max_total_articles = max(articles_target + 8, 18)
 
-    # Check exact Daily points on Profile screen (e.g. 45/75 vs 75/75)
+    # Step 1: Double-check the Rewards tab FIRST (we are already on Rewards right after Check-in).
+    # If 'Read to earn' does NOT show the blue incomplete pill, it is already 30/30 — don't read news!
+    rte_pill_incomplete = _check_read_to_earn_incomplete(adb_exe, serial, already_on_rewards=True)
+    if rte_pill_incomplete is False:
+        logger.info("Double-check: Read to Earn is already 30/30 complete — skipping news reads.")
+        return 0
+
+    # Step 2: Read exact Daily points baseline from Profile (e.g. 45/75)
     pre_inc, start_earned, cap = _check_profile_daily_incomplete(adb_exe, serial)
     if pre_inc is False:
         logger.info("Profile already shows %s/%s daily points — skipping Read to Earn.", start_earned, cap)
         return 0
 
-    # If we know exact remaining points (e.g. 75 - 45 = 30 -> 10 articles), size the first batch to match
     if start_earned is not None and cap is not None and cap > start_earned:
         remaining_pts = min(30, cap - start_earned)
         batch_size = max(1, min(articles_target, (remaining_pts + 2) // 3))
     else:
         batch_size = articles_target
 
-    stagnant_rounds = 0
     last_earned = start_earned
 
     while total_read < max_total_articles:
@@ -700,7 +705,6 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
             )
             break
 
-        # Stop if we already gained the full +30 Read-to-Earn points (e.g. when Search isn't done yet)
         if start_earned is not None and now_earned is not None and (now_earned - start_earned) >= 30:
             logger.info(
                 "Verified full +30 Read-to-Earn points gained (%d -> %d) after %d article(s)!",
@@ -710,17 +714,17 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
             )
             break
 
-        # Guard against spinning if Read-to-Earn cap was already hit before this run
-        if last_earned is not None and now_earned is not None:
-            if now_earned <= last_earned:
-                stagnant_rounds += 1
-                if stagnant_rounds >= 2:
-                    logger.info("No further Read-to-Earn points credited after 2 checks — moving on.")
-                    break
-            else:
-                stagnant_rounds = 0
-            last_earned = now_earned
-        elif still_inc is None and total_read >= articles_target:
+        # Fail fast: if a full batch credited 0 points, Read-to-Earn is already capped (missing pts are web tasks)
+        if last_earned is not None and now_earned is not None and now_earned <= last_earned:
+            logger.info(
+                "0 points credited during Read-to-Earn batch (%d -> %d); remaining daily points are non-news tasks — moving on.",
+                last_earned,
+                now_earned,
+            )
+            break
+        last_earned = now_earned
+
+        if still_inc is None and total_read >= articles_target:
             break
 
         if now_earned is not None and now_cap is not None and now_cap > now_earned:
