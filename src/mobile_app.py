@@ -468,11 +468,12 @@ def _count_blue_pill_pixels(png_bytes: bytes) -> int:
     except Exception:
         return -1
 
-    # Reconstruct scanlines only up to y_end (bottom of Read-to-earn pill band: 45% of screen)
+    # Reconstruct scanlines only up to y_end (narrowed strictly to the 'Read to earn' pill band:
+    # 25%..36% of screen height, excluding 'Search to earn' above and 'More activities' below).
     x_start = int(width * 0.70)
     x_end = int(width * 0.94)
-    y_start = int(height * 0.16)
-    y_end = min(height, int(height * 0.45))
+    y_start = int(height * 0.25)
+    y_end = min(height, int(height * 0.36))
 
     prev = bytearray(stride)
     blue_count = 0
