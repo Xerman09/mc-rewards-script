@@ -654,7 +654,13 @@ def _check_profile_daily_incomplete(adb_exe: Path, serial: str) -> tuple[bool | 
 
 
 def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10) -> int:
-    """Verify Read-to-Earn is actually incomplete before reading news, then read until complete."""
+    """Read Bing app news articles using a fast 2-article probe + exact Profile Daily X/Y verification.
+
+    - If Profile already shows 100% Daily points (e.g. 75/75), skips immediately.
+    - Otherwise reads a quick 2-article probe (~12s):
+        * If Daily points don't increase (+0), Read-to-Earn is already capped (missing pts are web tasks) -> stops immediately.
+        * If Daily points increase (+3..+6), finishes the remaining articles in one batch and verifies 100% completion.
+    """
     if articles_target <= 0:
         return 0
 
@@ -662,22 +668,15 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
     total_read = 0
     max_total_articles = max(articles_target + 8, 18)
 
-    # Step 1: Double-check the Rewards tab FIRST (we are already on Rewards right after Check-in).
-    # If 'Read to earn' does NOT show the blue incomplete pill, it is already 30/30 — don't read news!
-    rte_pill_incomplete = _check_read_to_earn_incomplete(adb_exe, serial, already_on_rewards=True)
-    if rte_pill_incomplete is False:
-        logger.info("Double-check: Read to Earn is already 30/30 complete — skipping news reads.")
-        return 0
-
-    # Step 2: Read exact Daily points baseline from Profile (e.g. 45/75)
+    # Step 1: Read exact Daily points baseline from Profile (e.g. 45/75 vs 75/75)
     pre_inc, start_earned, cap = _check_profile_daily_incomplete(adb_exe, serial)
     if pre_inc is False:
         logger.info("Profile already shows %s/%s daily points — skipping Read to Earn.", start_earned, cap)
         return 0
 
-    if start_earned is not None and cap is not None and cap > start_earned:
-        remaining_pts = min(30, cap - start_earned)
-        batch_size = max(1, min(articles_target, (remaining_pts + 2) // 3))
+    # Step 2: Fast 2-article probe when Profile Daily points are readable (immune to WebView layout shifts)
+    if start_earned is not None and cap is not None:
+        batch_size = min(2, articles_target)
     else:
         batch_size = articles_target
 
@@ -714,10 +713,10 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
             )
             break
 
-        # Fail fast: if a full batch credited 0 points, Read-to-Earn is already capped (missing pts are web tasks)
+        # Fail fast: if a batch credited 0 points, Read-to-Earn is already capped (missing pts are web tasks)
         if last_earned is not None and now_earned is not None and now_earned <= last_earned:
             logger.info(
-                "0 points credited during Read-to-Earn batch (%d -> %d); remaining daily points are non-news tasks — moving on.",
+                "0 points credited during Read-to-Earn batch (%d -> %d); Read-to-Earn is already capped — moving on.",
                 last_earned,
                 now_earned,
             )
@@ -727,9 +726,12 @@ def _perform_read_to_earn(adb_exe: Path, serial: str, articles_target: int = 10)
         if still_inc is None and total_read >= articles_target:
             break
 
-        if now_earned is not None and now_cap is not None and now_cap > now_earned:
-            rem_pts = min(30, now_cap - now_earned)
-            batch_size = max(2, min(4, (rem_pts + 2) // 3, max_total_articles - total_read))
+        # Size the next batch cleanly to the remaining Read-to-Earn points (max +30 total)
+        if start_earned is not None and now_earned is not None and now_cap is not None and now_cap > now_earned:
+            rem_rte = max(0, 30 - (now_earned - start_earned))
+            rem_daily = max(0, now_cap - now_earned)
+            rem_pts = min(rem_rte, rem_daily) if rem_rte > 0 else rem_daily
+            batch_size = max(1, min((rem_pts + 2) // 3, max_total_articles - total_read))
         else:
             batch_size = min(3, max_total_articles - total_read)
 
