@@ -572,8 +572,23 @@ function openRefModal(name) {
 }
 const closeRefModal = () => $("#ref-modal").classList.add("hidden");
 
+function setView(viewName) {
+  const isHist = viewName === "history";
+  $("#view-ops").classList.toggle("hidden", isHist);
+  $("#view-history").classList.toggle("hidden", !isHist);
+  $("#nav-ops").classList.toggle("active", !isHist);
+  $("#nav-history").classList.toggle("active", isHist);
+  if (location.hash !== `#${isHist ? "history" : "ops"}`) {
+    history.replaceState(null, "", `#${isHist ? "history" : "ops"}`);
+  }
+  if (isHist) renderHistory();
+}
+
 // ---------------------------------------------------------------- events
 function bind() {
+  $("#nav-ops").addEventListener("click", () => setView("ops"));
+  $("#nav-history").addEventListener("click", () => setView("history"));
+  $("#btn-back-ops").addEventListener("click", () => setView("ops"));
   $("#btn-run").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "run", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "RUN DISPATCHED"));
   $("#btn-daemon").addEventListener("click", () =>
@@ -706,6 +721,7 @@ function bind() {
 
 loadValuationPrefs();
 bind();
+setView(location.hash === "#history" ? "history" : "ops");
 refresh();
 connectLogs();
 updateClock();

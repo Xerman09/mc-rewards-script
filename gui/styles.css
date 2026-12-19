@@ -84,6 +84,34 @@ body {
   color: var(--text-dim);
 }
 
+.cmd-nav {
+  display: inline-flex;
+  margin-left: 12px;
+  border: 1px solid var(--border-hi);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.nav-tab {
+  background: var(--surface-recessed);
+  border: none;
+  border-right: 1px solid var(--border);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.nav-tab:last-child { border-right: none; }
+.nav-tab:hover { color: var(--text); background: var(--surface-raised); }
+.nav-tab.active {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--cyan);
+}
+
 .cmd-status {
   display: inline-flex;
   align-items: center;
@@ -601,7 +629,7 @@ input:focus {
 }
 
 /* ── Account Roster ──────────────────────────────────────────────── */
-.roster-panel { flex: 1; min-height: 0; }
+.roster-panel { flex-shrink: 0; }
 .roster-head { flex-wrap: wrap; }
 
 .add-form {
@@ -835,7 +863,21 @@ input:focus {
   color: var(--text-mute);
 }
 
-/* ── Daily Points History Log ────────────────────────────────────── */
+/* ── Daily Points History Page ───────────────────────────────────── */
+.history-page {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.history-panel-full {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .history-head { flex-wrap: wrap; }
 
 .history-tools {
@@ -850,7 +892,8 @@ input:focus {
 }
 
 .history-table-wrap {
-  max-height: 290px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   background: var(--surface-recessed);
 }
