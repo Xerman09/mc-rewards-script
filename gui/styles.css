@@ -662,8 +662,10 @@ input:focus {
 .tag-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 5px;
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 
 .tag {
@@ -679,6 +681,7 @@ input:focus {
 }
 
 .tag.ok { color: var(--green); border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.08); }
+.tag.cap-done { color: var(--green); border-color: rgba(16, 185, 129, 0.6); background: rgba(16, 185, 129, 0.16); }
 .tag.warn { color: var(--amber); border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.08); }
 .tag.bad { color: var(--red); border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.08); }
 .tag.tier-gold { color: var(--amber); border-color: rgba(245, 158, 11, 0.5); }

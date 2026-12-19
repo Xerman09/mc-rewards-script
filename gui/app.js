@@ -260,6 +260,13 @@ function cardHtml(a, busy) {
 
   const tier = s ? s.tier : null;
   const tierTag = tier ? `<span class="tag tier-${tier.toLowerCase()}">${esc(tier)}</span>` : "";
+  const capMet = !!(s && s.total_search_max > 0 && s.remaining_search_points <= 0);
+  const capTag =
+    s && s.total_search_max > 0
+      ? capMet
+        ? `<span class="tag cap-done" title="Daily search cap reached (${s.total_search_earned}/${s.total_search_max})">CAP DONE</span>`
+        : `<span class="tag warn" title="Daily search cap not met yet (${s.remaining_search_points} pts left)">${s.remaining_search_points} LEFT</span>`
+      : "";
   const refTag = a.referred_by ? `<span class="tag ref" title="Referred by ${esc(a.referred_by)}">REF → ${esc(a.referred_by)}</span>` : "";
   const disTag = a.enabled ? "" : `<span class="tag">MUTED</span>`;
 
@@ -298,7 +305,7 @@ function cardHtml(a, busy) {
         <span class="led ${ledClass}"></span>
         <span class="acct-name" title="${name}">${name}</span>
       </div>
-      <div class="tag-row">${authTag}${tierTag}${refTag}${disTag}</div>
+      <div class="tag-row">${authTag}${tierTag}${capTag}${refTag}${disTag}</div>
     </div>
 
     ${refStrip}
