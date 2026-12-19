@@ -163,14 +163,16 @@ function render() {
     const mode =
       job.mode === "daemon"
         ? "DAEMON"
-        : job.mode === "mobile-app"
-          ? "MOBILE-APP"
-          : job.mode === "referral-search"
-            ? "REF-SEARCH"
-            : job.mode === "sync"
-              ? "SYNC"
-              : "RUN";
-    const tgt = (job.account || "ALL").toUpperCase();
+        : job.mode === "finish-caps"
+          ? "FINISH-CAPS"
+          : job.mode === "mobile-app"
+            ? "MOBILE-APP"
+            : job.mode === "referral-search"
+              ? "REF-SEARCH"
+              : job.mode === "sync"
+                ? "SYNC"
+                : "RUN";
+    const tgt = (job.account || (job.mode === "finish-caps" ? "INCOMPLETE" : "ALL")).toUpperCase();
     $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
   } else if (login.running) {
     $("#status-text").textContent = `SYS: AUTH // ${(login.account || "").toUpperCase()}`;
@@ -197,15 +199,17 @@ function render() {
   $("#login-name").textContent = (login.account || "").toUpperCase();
 
   // KPIs
-  let total = 0, today = 0, done = 0, enabledCount = 0;
+  let total = 0, today = 0, done = 0, enabledCount = 0, incompleteEnabled = 0;
   accounts.forEach((a) => {
     if (a.enabled) enabledCount++;
     const s = a.status && a.status.status;
+    const capMet = !!(s && s.total_search_max > 0 && s.remaining_search_points <= 0);
     if (s) {
       total += s.total_points || 0;
       today += s.points_earned_today || 0;
-      if (s.total_search_max > 0 && s.remaining_search_points <= 0) done++;
+      if (capMet) done++;
     }
+    if (a.enabled && !capMet) incompleteEnabled++;
   });
   lastTotalPts = total;
   lastTodayPts = today;
@@ -213,6 +217,9 @@ function render() {
   $("#stat-points").innerHTML = `${fmt(total)} <small>PTS</small>`;
   $("#stat-today").innerHTML = `+${fmt(today)} <small>PTS</small>`;
   $("#stat-done").textContent = `${done} / ${accounts.length}`;
+  $("#btn-finish-caps-label").textContent =
+    incompleteEnabled > 0 ? `FINISH CAPS (${incompleteEnabled})` : "CAPS DONE";
+  $("#btn-finish-caps").disabled = busy || incompleteEnabled === 0;
   renderValuation();
   renderHistory();
 
@@ -564,6 +571,8 @@ function bind() {
     act(() => api("/api/run", { mode: "run", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "RUN DISPATCHED"));
   $("#btn-daemon").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "daemon", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "DAEMON STARTED"));
+  $("#btn-finish-caps").addEventListener("click", () =>
+    act(() => api("/api/run", { mode: "finish-caps", account: null, headed: $("#headed-check").checked }), "FINISHING INCOMPLETE CAPS..."));
   $("#btn-ref-search").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "referral-search", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "REFERRAL SEARCH STARTED"));
   $("#btn-mobile-app").addEventListener("click", () =>

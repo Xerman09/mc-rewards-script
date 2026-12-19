@@ -199,6 +199,31 @@ def load_accounts(config: dict[str, Any]) -> list[AccountProfile]:
     return profiles
 
 
+def filter_incomplete_cap_accounts(accounts: list[AccountProfile]) -> list[AccountProfile]:
+    """Return only accounts whose latest status.json shows daily search cap is not yet met today."""
+    today_prefix = date.today().isoformat()
+    pending: list[AccountProfile] = []
+    for acc in accounts:
+        status_path = acc.goal_history_path.parent / "status.json"
+        if not status_path.exists():
+            pending.append(acc)
+            continue
+        try:
+            data = json.loads(status_path.read_text(encoding="utf-8"))
+            updated_at = str(data.get("updated_at", "") or "")
+            st = data.get("status") if isinstance(data, dict) else None
+            if not updated_at.startswith(today_prefix) or not isinstance(st, dict):
+                pending.append(acc)
+                continue
+            cap_max = int(st.get("total_search_max", 0) or 0)
+            rem = int(st.get("remaining_search_points", 0) or 0)
+            if cap_max <= 0 or rem > 0:
+                pending.append(acc)
+        except Exception:
+            pending.append(acc)
+    return pending
+
+
 def select_accounts(
     all_accounts: list[AccountProfile],
     account_name: str | None = None,
@@ -784,6 +809,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run across all enabled accounts configured in config.json sequentially.",
     )
     parser.add_argument(
+        "--only-incomplete",
+        action="store_true",
+        help="Filter target accounts to only those that have not yet met today's daily search cap.",
+    )
+    parser.add_argument(
         "--config",
         type=Path,
         default=DEFAULT_CONFIG_PATH,
@@ -863,6 +893,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             logger.error("%s", exc)
             return 2
+
+    if args.only_incomplete and not args.login:
+        before_count = len(target_accounts)
+        target_accounts = filter_incomplete_cap_accounts(target_accounts)
+        if not target_accounts:
+            logger.info("All %d enabled account(s) have already met today's daily cap!", before_count)
+            return 0
+        logger.info(
+            "Filtered to %d/%d incomplete-cap account(s): %s",
+            len(target_accounts),
+            before_count,
+            ", ".join(a.name for a in target_accounts),
+        )
 
     if args.login:
         account = target_accounts[0]

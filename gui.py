@@ -205,17 +205,21 @@ class ProcessManager:
         return self.login is not None and self.login.poll() is None
 
     def start_job(self, mode: str, account: str | None, headed: bool = False) -> str | None:
-        if mode not in ("run", "daemon", "mobile-app", "referral-search", "sync"):
+        if mode not in ("run", "daemon", "mobile-app", "referral-search", "sync", "finish-caps"):
             return "Invalid mode."
         if self.job_running():
             return "A job is already running. Stop it first."
         if self.login_running():
             return "Finish the current sign-in first."
-        args = [f"--{mode}"]
-        args += ["--account", account] if account else ["--all"]
+        if mode == "finish-caps":
+            args = ["--daemon", "--all", "--only-incomplete"]
+            target = "incomplete-cap accounts"
+        else:
+            args = [f"--{mode}"]
+            args += ["--account", account] if account else ["--all"]
+            target = account or "all accounts"
         if headed and mode != "mobile-app":
             args.append("--headed")
-        target = account or "all accounts"
         self.add_log(f"[GUI] Starting {mode.upper()} for {target}...")
         proc = self._spawn(args)
         self.job = proc
