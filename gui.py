@@ -123,6 +123,19 @@ def read_daily_searches_today(name: str) -> int:
     return 0
 
 
+def read_account_history(name: str) -> list[dict[str, Any]]:
+    path = LOGS_DIR / sanitize_name(name) / "goal_history.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [row for row in data if isinstance(row, dict) and row.get("date")]
+    except Exception:
+        pass
+    return []
+
+
 # --------------------------------------------------------------------------- #
 # Process manager (one job + one login at a time; profiles are file-locked)
 # --------------------------------------------------------------------------- #
@@ -323,6 +336,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(route[len("/static/"):])
         if route == "/api/state":
             return self._json(self._build_state())
+        if route == "/api/history":
+            return self._json(self._build_history())
         if route == "/api/logs":
             return self._stream_logs()
         self.send_error(HTTPStatus.NOT_FOUND)
@@ -378,6 +393,58 @@ class Handler(BaseHTTPRequestHandler):
             )
         settings = {k: config.get(k) for k in SETTINGS_KEYS}
         return {"accounts": accounts, "settings": settings, **manager.state()}
+
+    def _build_history(self) -> dict[str, Any]:
+        config = read_config()
+        by_account: dict[str, list[dict[str, Any]]] = {}
+        days_map: dict[str, dict[str, Any]] = {}
+
+        for acc in get_accounts(config):
+            name = str(acc.get("name", ""))
+            rows = read_account_history(name)
+            cleaned: list[dict[str, Any]] = []
+            for r in rows:
+                d = str(r.get("date", "")).strip()
+                if not d:
+                    continue
+                earned = int(r.get("points_earned_today", 0) or 0)
+                total = int(r.get("total_points", 0) or 0)
+                tier = str(r.get("tier", "Member") or "Member")
+                updated_at = str(r.get("updated_at", "") or "")
+                entry = {
+                    "date": d,
+                    "earned": earned,
+                    "total": total,
+                    "tier": tier,
+                    "updated_at": updated_at,
+                }
+                cleaned.append(entry)
+
+                day_bucket = days_map.setdefault(
+                    d,
+                    {"date": d, "earned": 0, "total": 0, "accounts": []},
+                )
+                day_bucket["earned"] += earned
+                day_bucket["total"] += total
+                day_bucket["accounts"].append(
+                    {
+                        "name": name,
+                        "earned": earned,
+                        "total": total,
+                        "tier": tier,
+                        "updated_at": updated_at,
+                    }
+                )
+
+            cleaned.sort(key=lambda x: x["date"], reverse=True)
+            by_account[name] = cleaned
+
+        days = sorted(days_map.values(), key=lambda x: x["date"], reverse=True)
+        for day in days:
+            day["accounts"].sort(key=lambda x: x["earned"], reverse=True)
+            day["accounts_count"] = len(day["accounts"])
+
+        return {"days": days, "by_account": by_account}
 
     # ---- accounts ------------------------------------------------------- #
     def _add_account(self, body: dict[str, Any]) -> None:

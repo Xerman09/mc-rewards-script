@@ -219,6 +219,63 @@
           NO PROFILES REGISTERED — ADD A PROFILE ID ABOVE AND AUTHENTICATE
         </div>
       </div>
+
+      <!-- Daily Points History Log -->
+      <div class="panel history-panel" id="history-panel">
+        <div class="panel-header history-head">
+          <div class="console-title-group">
+            <span class="panel-title">DAILY POINTS HISTORY</span>
+            <span class="line-count" id="history-days-count">0 DAYS</span>
+          </div>
+          <div class="history-tools">
+            <select id="history-filter" aria-label="Filter history by account">
+              <option value="">ALL ACCOUNTS</option>
+            </select>
+            <button class="btn ghost sm" id="btn-export-csv" type="button" title="Download daily history as CSV">CSV</button>
+          </div>
+        </div>
+
+        <div class="val-grid history-summary">
+          <div class="val-cell">
+            <span class="val-lbl">DAYS LOGGED</span>
+            <b class="val-num" id="hist-days">0</b>
+            <small id="hist-range">--</small>
+          </div>
+          <div class="val-cell">
+            <span class="val-lbl">TOTAL GATHERED</span>
+            <b class="val-num accent-green" id="hist-total">+0</b>
+            <small id="hist-total-php">₱0.00</small>
+          </div>
+          <div class="val-cell">
+            <span class="val-lbl">DAILY AVERAGE</span>
+            <b class="val-num" id="hist-avg">0</b>
+            <small id="hist-avg-php">₱0.00 / DAY</small>
+          </div>
+          <div class="val-cell">
+            <span class="val-lbl">BEST DAY</span>
+            <b class="val-num accent-amber" id="hist-best">+0</b>
+            <small id="hist-best-date">--</small>
+          </div>
+        </div>
+
+        <div class="history-table-wrap">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>DATE</th>
+                <th>GATHERED</th>
+                <th>PHP VALUE</th>
+                <th>BALANCE</th>
+                <th id="hist-col-last">ACCOUNTS</th>
+              </tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+          </table>
+          <div id="history-empty" class="empty-state hidden">
+            NO DAILY HISTORY RECORDED YET — RUN A SYNC OR CYCLE TO LOG TODAY'S POINTS
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Right Live Telemetry Console -->

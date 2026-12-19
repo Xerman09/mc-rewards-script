@@ -832,6 +832,132 @@ input:focus {
   color: var(--text-mute);
 }
 
+/* ── Daily Points History Log ────────────────────────────────────── */
+.history-head { flex-wrap: wrap; }
+
+.history-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-tools select {
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+
+.history-table-wrap {
+  max-height: 290px;
+  overflow-y: auto;
+  background: var(--surface-recessed);
+}
+
+.history-table-wrap::-webkit-scrollbar { width: 6px; }
+.history-table-wrap::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: 2px; }
+
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 7px 12px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-mute);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+}
+
+.history-table tbody td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: middle;
+}
+
+.history-row.expandable { cursor: pointer; }
+.history-row.expandable:hover td { background: rgba(56, 189, 248, 0.04); }
+
+.hist-date { color: var(--text); font-weight: 600; white-space: nowrap; }
+.hist-caret { display: inline-block; width: 12px; color: var(--text-mute); }
+
+.hist-bar-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hist-earned {
+  color: var(--green);
+  font-weight: 700;
+  min-width: 58px;
+}
+
+.hist-mini-bar {
+  flex: 1;
+  min-width: 48px;
+  max-width: 120px;
+  height: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.hist-mini-bar > div {
+  height: 100%;
+  background: var(--green);
+}
+
+.hist-php { color: var(--cyan); }
+.hist-bal { color: var(--text-dim); }
+.hist-meta { color: var(--text-mute); font-size: 10.5px; }
+
+.hist-detail-row td {
+  padding: 8px 12px 10px 28px;
+  background: rgba(15, 18, 24, 0.85);
+}
+
+.hist-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px;
+}
+
+.hist-detail-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  font-size: 10.5px;
+}
+
+.hist-detail-chip .d-name {
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-detail-chip .d-pts {
+  color: var(--green);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 /* ── Live Telemetry Console ──────────────────────────────────────── */
 .pane-console {
   min-height: 0;

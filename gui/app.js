@@ -2,6 +2,8 @@
 
 const $ = (sel) => document.querySelector(sel);
 let state = { accounts: [], settings: {}, job: {}, login: {} };
+let historyData = { days: [], by_account: {} };
+let expandedHistoryDates = new Set();
 let toastTimer = null;
 let logCounter = 0;
 let levelFilter = "";
@@ -188,6 +190,7 @@ function render() {
   // selects
   syncSelect($("#target-select"), accounts.map((a) => a.name), "ALL ENABLED");
   syncSelect($("#log-filter"), accounts.map((a) => a.name), "ALL PROFILES");
+  syncSelect($("#history-filter"), accounts.map((a) => a.name), "ALL ACCOUNTS");
 
   // login banner
   $("#login-banner").classList.toggle("hidden", !login.running);
@@ -211,6 +214,7 @@ function render() {
   $("#stat-today").innerHTML = `+${fmt(today)} <small>PTS</small>`;
   $("#stat-done").textContent = `${done} / ${accounts.length}`;
   renderValuation();
+  renderHistory();
 
   // roster cards
   $("#empty").classList.toggle("hidden", accounts.length > 0);
@@ -326,10 +330,131 @@ function cardHtml(a, busy) {
   </article>`;
 }
 
+// ---------------------------------------------------------------- history
+function getFilteredHistoryRows() {
+  const acct = $("#history-filter") ? $("#history-filter").value : "";
+  if (acct) {
+    return { acct, rows: (historyData.by_account && historyData.by_account[acct]) || [] };
+  }
+  return { acct: "", rows: historyData.days || [] };
+}
+
+function renderHistory() {
+  const body = $("#history-body");
+  if (!body) return;
+  const { acct, rows } = getFilteredHistoryRows();
+  const { php, pts } = getActiveCoupon();
+  const ratePerPt = php / pts;
+
+  $("#history-days-count").textContent = `${rows.length} DAY${rows.length === 1 ? "" : "S"}`;
+  $("#hist-col-last").textContent = acct ? "TIER" : "ACCOUNTS";
+  $("#history-empty").classList.toggle("hidden", rows.length > 0);
+
+  if (!rows.length) {
+    body.innerHTML = "";
+    $("#hist-days").textContent = "0";
+    $("#hist-range").textContent = "--";
+    $("#hist-total").textContent = "+0";
+    $("#hist-total-php").textContent = fmtPhp(0);
+    $("#hist-avg").textContent = "0";
+    $("#hist-avg-php").textContent = `${fmtPhp(0)} / DAY`;
+    $("#hist-best").textContent = "+0";
+    $("#hist-best-date").textContent = "--";
+    return;
+  }
+
+  let totalGathered = 0;
+  let best = rows[0];
+  let maxEarned = 1;
+  rows.forEach((r) => {
+    const e = Number(r.earned) || 0;
+    totalGathered += e;
+    if (e > (Number(best.earned) || 0)) best = r;
+    if (e > maxEarned) maxEarned = e;
+  });
+  const avg = totalGathered / rows.length;
+
+  $("#hist-days").textContent = String(rows.length);
+  $("#hist-range").textContent =
+    rows.length > 1 ? `${rows[rows.length - 1].date} → ${rows[0].date}` : rows[0].date;
+  $("#hist-total").textContent = `+${fmt(totalGathered)}`;
+  $("#hist-total-php").textContent = fmtPhp(totalGathered * ratePerPt);
+  $("#hist-avg").textContent = fmt(Math.round(avg));
+  $("#hist-avg-php").textContent = `${fmtPhp(avg * ratePerPt)} / DAY`;
+  $("#hist-best").textContent = `+${fmt(best.earned)}`;
+  $("#hist-best-date").textContent = best.date;
+
+  const html = [];
+  rows.forEach((r) => {
+    const e = Number(r.earned) || 0;
+    const barPct = Math.max(2, Math.min(100, (e / maxEarned) * 100));
+    const isAll = !acct && Array.isArray(r.accounts) && r.accounts.length > 0;
+    const isOpen = isAll && expandedHistoryDates.has(r.date);
+    const caret = isAll ? `<span class="hist-caret">${isOpen ? "▾" : "▸"}</span>` : "";
+    const lastCol = acct
+      ? `<span class="tag tier-${String(r.tier || "member").toLowerCase()}">${esc(r.tier || "Member")}</span>`
+      : `<span class="hist-meta">${r.accounts_count || 0} ACCTS</span>`;
+
+    html.push(`
+      <tr class="history-row ${isAll ? "expandable" : ""}" data-date="${esc(r.date)}">
+        <td class="hist-date">${caret}${esc(r.date)}</td>
+        <td>
+          <div class="hist-bar-cell">
+            <span class="hist-earned">+${fmt(e)}</span>
+            <div class="hist-mini-bar"><div style="width:${barPct.toFixed(1)}%"></div></div>
+          </div>
+        </td>
+        <td class="hist-php">${fmtPhp(e * ratePerPt)}</td>
+        <td class="hist-bal">${fmt(r.total)}</td>
+        <td>${lastCol}</td>
+      </tr>
+    `);
+
+    if (isOpen) {
+      const chips = r.accounts
+        .map(
+          (a) =>
+            `<div class="hist-detail-chip"><span class="d-name" title="${esc(a.name)}">${esc(a.name)}</span><span class="d-pts">+${fmt(a.earned)} (${fmt(a.total)})</span></div>`
+        )
+        .join("");
+      html.push(`<tr class="hist-detail-row"><td colspan="5"><div class="hist-detail-grid">${chips}</div></td></tr>`);
+    }
+  });
+  body.innerHTML = html.join("");
+}
+
+function exportHistoryCsv() {
+  const { acct, rows } = getFilteredHistoryRows();
+  if (!rows.length) {
+    toast("NO HISTORY TO EXPORT", "error");
+    return;
+  }
+  const { php, pts } = getActiveCoupon();
+  const ratePerPt = php / pts;
+  const lines = [acct ? "date,account,points_gathered,php_value,total_balance,tier" : "date,points_gathered,php_value,combined_balance,accounts_count"];
+  rows.forEach((r) => {
+    const val = ((Number(r.earned) || 0) * ratePerPt).toFixed(2);
+    if (acct) {
+      lines.push(`${r.date},"${acct.replace(/"/g, '""')}",${r.earned},${val},${r.total},${r.tier || "Member"}`);
+    } else {
+      lines.push(`${r.date},${r.earned},${val},${r.total},${r.accounts_count || 0}`);
+    }
+  });
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `atech-mc-rewards-history-${acct || "all"}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast("HISTORY CSV EXPORTED");
+}
+
 // ---------------------------------------------------------------- data
 async function refresh() {
   try {
-    state = await api("/api/state");
+    const [st, hist] = await Promise.all([api("/api/state"), api("/api/history").catch(() => historyData)]);
+    state = st;
+    if (hist && Array.isArray(hist.days)) historyData = hist;
     render();
   } catch (e) {
     $("#status-pill").className = "cmd-status";
@@ -541,12 +666,26 @@ function bind() {
       $("#log-count").textContent = "0 LINES";
     }));
 
-  const onValChange = () => { saveValuationPrefs(); renderValuation(); };
+  const onValChange = () => { saveValuationPrefs(); renderValuation(); renderHistory(); };
   $("#coupon-preset").addEventListener("change", onValChange);
   $("#gold-voucher").addEventListener("change", onValChange);
   $("#custom-php").addEventListener("input", onValChange);
   $("#custom-pts").addEventListener("input", onValChange);
   $("#sim-pts").addEventListener("input", renderValuation);
+
+  $("#history-filter").addEventListener("change", () => {
+    expandedHistoryDates.clear();
+    renderHistory();
+  });
+  $("#btn-export-csv").addEventListener("click", exportHistoryCsv);
+  $("#history-body").addEventListener("click", (e) => {
+    const row = e.target.closest("tr.history-row.expandable");
+    if (!row) return;
+    const d = row.dataset.date;
+    if (expandedHistoryDates.has(d)) expandedHistoryDates.delete(d);
+    else expandedHistoryDates.add(d);
+    renderHistory();
+  });
 }
 
 loadValuationPrefs();
