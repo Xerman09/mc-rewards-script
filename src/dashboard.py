@@ -161,6 +161,30 @@ def _sweep_card_group(
     return completed
 
 
+def _try_set_rewards_goal(page: Page) -> bool:
+    """Click 'Set as goal' on the Redeem page (prefers Puregold if visible) to complete Welcome Quest."""
+    try:
+        try:
+            page.wait_for_load_state("networkidle", timeout=6000)
+        except Exception:
+            pass
+        time.sleep(1.5)
+        for sel in (
+            "button:has-text('Set as goal')",
+            "a:has-text('Set as goal')",
+            "button:has-text('Set goal')",
+        ):
+            btn = page.locator(sel).first
+            if btn.count() > 0 and btn.is_visible(timeout=1500):
+                logger.info("Clicking '%s' to complete 'Set a Rewards goal' task...", sel)
+                btn.click(timeout=5000)
+                time.sleep(2.5)
+                return True
+    except Exception as exc:
+        logger.debug("Set-goal helper skipped: %s", exc)
+    return False
+
+
 def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
     """Detect and click through multi-step punch card / 2026 Quest links if available."""
     completed = 0
@@ -205,7 +229,7 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
 
                             const isRewardLink = hlow.includes('publ=rewardsdo') || hlow.includes('bing.com/search');
                             const isLegacyCta = el.matches('a.offer-cta, button.offer-cta, .punchcard-row a');
-                            const isActionBtn = /^(explore now|activate|start quest|claim)$/i.test(lower);
+                            const isActionBtn = /^(explore now|activate|start quest|claim|earn now|learn more|search now|set a goal)$/i.test(lower);
                             if (!isRewardLink && !isLegacyCta && !isActionBtn) continue;
 
                             const key = href || text;
@@ -220,9 +244,8 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
                 )
 
                 for item in tasks[:6]:
-                    idx = item["idx"]
                     label = item["text"]
-                    btn = tab.locator(f"[data-mc-quest='{idx}']").first
+                    btn = tab.locator(f"a:has-text('{label}'), button:has-text('{label}')").first
                     if btn.count() == 0:
                         continue
                     try:
@@ -231,7 +254,7 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
                         pages_before = list(page.context.pages)
                         child = None
                         try:
-                            with page.context.expect_page(timeout=6000) as child_info:
+                            with page.context.expect_page(timeout=5000) as child_info:
                                 btn.click(timeout=5000)
                             child = child_info.value
                         except Exception:
@@ -239,16 +262,26 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
                             child = new_pages[-1] if new_pages else None
 
                         if child is not None:
-                            solve_activity(child, llm_api_key=llm_api_key)
+                            if label.lower() == "set a goal":
+                                _try_set_rewards_goal(child)
+                            else:
+                                solve_activity(child, llm_api_key=llm_api_key)
                             time.sleep(random.uniform(2.5, 4.0))
                             try:
                                 child.close()
                             except Exception:
                                 pass
                         else:
+                            if label.lower() == "set a goal":
+                                _try_set_rewards_goal(tab)
                             time.sleep(random.uniform(2.0, 3.2))
                             if full_url not in (tab.url or ""):
                                 tab.goto(full_url, wait_until="domcontentloaded", timeout=18000)
+                                try:
+                                    tab.wait_for_load_state("networkidle", timeout=4000)
+                                except Exception:
+                                    pass
+                                time.sleep(0.8)
                         completed += 1
                     except Exception as exc:
                         logger.debug("Quest task '%s' skipped: %s", label, exc)
@@ -265,7 +298,7 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
 
 
 def _count_incomplete_cards(page: Page) -> int:
-    """Count remaining incomplete mee-card items on the dashboard."""
+    """Count remaining incomplete classic mee-card items AND redesigned Daily Set tasks."""
     remaining = 0
     try:
         cards = page.locator("mee-card")
@@ -275,6 +308,11 @@ def _count_incomplete_cards(page: Page) -> int:
                 remaining += 1
     except Exception:
         pass
+
+    # Also check redesigned 2026 Daily Set counter (e.g. "Daily Set Activity: 2/3")
+    done, total = _read_redesigned_daily_set_progress(page)
+    if total > 0 and done < total:
+        remaining += total - done
     return remaining
 
 
@@ -356,11 +394,43 @@ def _sweep_dashboard_plus_sections(page: Page) -> int:
     return completed
 
 
-def _find_and_tag_bing_offer_cards(page: Page, attr_name: str = "data-mc-offer") -> list[dict[str, str]]:
-    """Find unlocked, non-completed Bing +N point cards on the current page and tag them for safe clicking."""
+def _read_redesigned_daily_set_progress(page: Page) -> tuple[int, int]:
+    """Read redesigned 2026 Daily Set progress (e.g. 'Daily Set Activity: 2/3' -> (2, 3))."""
+    try:
+        res = page.evaluate(
+            r"""() => {
+                const body = (document.body && document.body.innerText) || '';
+                const m = body.match(/Daily\s+Set\s+Activity\s*:\s*(\d+)\s*\/\s*(\d+)/i);
+                if (m) return [parseInt(m[1], 10), parseInt(m[2], 10)];
+                const m2 = body.match(/Finish\s+a\s+Daily\s+Set[\s\S]{0,120}?(\d+)\s*\/\s*(\d+)/i);
+                if (m2) return [parseInt(m2[1], 10), parseInt(m2[2], 10)];
+                return [0, 0];
+            }"""
+        )
+        if isinstance(res, list) and len(res) == 2:
+            return int(res[0]), int(res[1])
+    except Exception:
+        pass
+    return 0, 0
+
+
+def _find_and_tag_bing_offer_cards(
+    page: Page,
+    attr_name: str = "data-mc-offer",
+    *,
+    skip_hrefs: set[str] | None = None,
+) -> list[dict[str, str]]:
+    """Find unlocked, non-completed +N point offer cards on the current page and tag them for safe clicking.
+
+    Matches Bing search/quiz cards AND non-Bing Microsoft offer cards (e.g. rewards.bing.com/referandearn
+    with PUBL=RewardsDO, microsoftedgewelcome.microsoft.com, msn.com, microsoft.com, xbox.com), while
+    excluding internal navigation links, quest links (handled separately), and header/footer chrome.
+    """
+    skip_list = list(skip_hrefs) if skip_hrefs else []
     try:
         return page.evaluate(
-            r"""(attr) => {
+            r"""([attr, skipList]) => {
+                const skipSet = new Set(skipList || []);
                 const links = Array.from(document.querySelectorAll('a[href]'));
                 const results = [];
                 const seen = new Set();
@@ -368,13 +438,40 @@ def _find_and_tag_bing_offer_cards(page: Page, attr_name: str = "data-mc-offer")
                 for (const a of links) {
                     a.removeAttribute(attr);
                     if (a.offsetParent === null) continue;
-                    const href = a.getAttribute('href') || '';
+                    const href = (a.getAttribute('href') || '').trim();
+                    const hlow = href.toLowerCase();
                     const text = (a.innerText || '').replace(/\s+/g, ' ').trim();
                     const lower = text.toLowerCase();
-                    if (!href.startsWith('https://www.bing.com/')) continue;
+
+                    // Must be an external https:// offer link (relative /redeem, /earn, /dashboard, /earn/quest are nav/quests)
+                    if (!hlow.startsWith('https://')) continue;
                     if (!/\+\s*\d+/.test(text)) continue;
                     if (lower.includes('completed') || lower.includes('level required') || lower.includes('locked')) continue;
-                    if (seen.has(href)) continue;
+
+                    // Exclude header/footer chrome and non-activity links
+                    if (
+                        hlow.includes('rwgbopen=1') ||
+                        hlow.includes('/account/general') ||
+                        hlow.includes('/earn/quest/') ||
+                        hlow.includes('/redeem') ||
+                        hlow.includes('privacy.microsoft.com') ||
+                        hlow.includes('/privacystatement') ||
+                        hlow.includes('servicesagreement') ||
+                        hlow.includes('support.microsoft.com')
+                    ) continue;
+
+                    // Exclude plain rewards.bing.com links unless they carry a Rewards offer tracking param
+                    if (hlow.startsWith('https://rewards.bing.com/')) {
+                        const isTrackedOffer = (
+                            hlow.includes('publ=rewardsdo') ||
+                            hlow.includes('ocid=') ||
+                            hlow.includes('form=') ||
+                            hlow.includes('crea=')
+                        );
+                        if (!isTrackedOffer) continue;
+                    }
+
+                    if (seen.has(href) || skipSet.has(href)) continue;
                     seen.add(href);
                     a.setAttribute(attr, String(idx));
                     results.push({ idx: String(idx), href, title: text.slice(0, 75) });
@@ -382,7 +479,7 @@ def _find_and_tag_bing_offer_cards(page: Page, attr_name: str = "data-mc-offer")
                 }
                 return results;
             }""",
-            attr_name,
+            [attr_name, skip_list],
         )
     except Exception:
         return []
@@ -394,14 +491,26 @@ def _click_tagged_offer_cards(
     group_label: str,
     llm_api_key: str = "",
     attr_name: str = "data-mc-offer",
-    max_cards: int = 12,
-) -> int:
+    max_cards: int = 20,
+    dwell_min: float = 3.5,
+    dwell_max: float = 5.0,
+    skip_hrefs: set[str] | None = None,
+) -> tuple[int, set[str]]:
     """Click each tagged offer card directly so Microsoft Rewards records the Referer & click event."""
     completed = 0
-    offers = _find_and_tag_bing_offer_cards(page, attr_name=attr_name)
-    for offer in offers[:max_cards]:
+    clicked_hrefs: set[str] = set()
+    attempted_hrefs: set[str] = set(skip_hrefs) if skip_hrefs else set()
+
+    for _ in range(max_cards):
+        offers = _find_and_tag_bing_offer_cards(page, attr_name=attr_name, skip_hrefs=attempted_hrefs)
+        if not offers:
+            break
+        offer = offers[0]
         idx = offer.get("idx", "")
+        href = offer.get("href", "")
         title = offer.get("title", group_label)
+        if href:
+            attempted_hrefs.add(href)
         card = page.locator(f"a[{attr_name}='{idx}']").first
         if card.count() == 0:
             continue
@@ -436,17 +545,25 @@ def _click_tagged_offer_cards(
 
             if tab is not None:
                 outcome = solve_activity(tab, llm_api_key=llm_api_key)
-                wait_sec = random.uniform(3.0, 4.5)
+                wait_sec = random.uniform(dwell_min, dwell_max)
                 logger.info("%s '%s' handled (%s); waiting %.1fs for points...", group_label, title, outcome, wait_sec)
                 time.sleep(wait_sec)
                 completed += 1
+                if href:
+                    clicked_hrefs.add(href)
             elif return_url not in (page.url or "").lower():
                 outcome = solve_activity(page, llm_api_key=llm_api_key)
-                wait_sec = random.uniform(3.0, 4.5)
+                wait_sec = random.uniform(dwell_min, dwell_max)
                 logger.info("%s '%s' handled in-tab (%s); waiting %.1fs...", group_label, title, outcome, wait_sec)
                 time.sleep(wait_sec)
                 completed += 1
+                if href:
+                    clicked_hrefs.add(href)
                 page.goto(return_url, wait_until="domcontentloaded", timeout=20000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:
+                    pass
         except Exception as exc:
             logger.warning("Failed %s '%s': %s", group_label, title, exc)
         finally:
@@ -455,56 +572,128 @@ def _click_tagged_offer_cards(
                     tab.close()
                 except Exception:
                     pass
-            time.sleep(random.uniform(0.5, 1.0))
-    return completed
+            time.sleep(random.uniform(0.6, 1.2))
+    return completed, clicked_hrefs
 
 
 def _sweep_redesigned_daily_set(page: Page, llm_api_key: str = "") -> int:
-    """Expand and sweep the redesigned 2026 Daily Set (+10 x 3) on /dashboard."""
+    """Expand, sweep, and verify the redesigned 2026 Daily Set (+10 x 3) until 3/3 complete."""
+    total_completed = 0
     try:
-        # Expand Daily set section if currently collapsed
-        existing = _find_and_tag_bing_offer_cards(page, attr_name="data-mc-daily")
-        if not existing:
-            daily_btn = page.locator("button:has-text('Daily set')").first
-            if daily_btn.count() > 0 and daily_btn.is_visible(timeout=2000):
-                logger.info("Expanding 'Daily set' section on dashboard...")
-                daily_btn.click(timeout=5000)
+        for attempt in range(1, 3):
+            done, total = _read_redesigned_daily_set_progress(page)
+            if total > 0 and done >= total:
+                logger.info("Daily Set already %d/%d complete!", done, total)
+                return total_completed
+
+            existing = _find_and_tag_bing_offer_cards(page, attr_name="data-mc-daily")
+            if not existing:
+                # Expand Daily Set section via button or ?section=dailyset anchor
+                daily_btn = page.locator("button:has-text('Daily Set'), button:has-text('Daily set')").first
+                if daily_btn.count() > 0 and daily_btn.is_visible(timeout=2000):
+                    logger.info("Expanding 'Daily Set' section on dashboard (attempt %d)...", attempt)
+                    try:
+                        daily_btn.click(timeout=5000)
+                        time.sleep(random.uniform(1.5, 2.5))
+                    except Exception:
+                        pass
+                existing = _find_and_tag_bing_offer_cards(page, attr_name="data-mc-daily")
+
+            if not existing and attempt == 1:
+                # Fallback: load /dashboard?section=dailyset directly
+                page.goto(f"{REWARDS_HOME_URL}?section=dailyset", wait_until="domcontentloaded", timeout=25000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:
+                    pass
                 time.sleep(random.uniform(1.5, 2.5))
 
-        return _click_tagged_offer_cards(
-            page,
-            return_url=REWARDS_HOME_URL,
-            group_label="Daily Set",
-            llm_api_key=llm_api_key,
-            attr_name="data-mc-daily",
-            max_cards=6,
-        )
+            clicked, _ = _click_tagged_offer_cards(
+                page,
+                return_url=REWARDS_HOME_URL,
+                group_label="Daily Set",
+                llm_api_key=llm_api_key,
+                attr_name="data-mc-daily",
+                max_cards=8,
+                dwell_min=4.0,
+                dwell_max=6.0,
+            )
+            total_completed += clicked
+
+            # Reload dashboard to verify Daily Set hit 3/3 (preserves streak!)
+            page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                pass
+            time.sleep(random.uniform(1.5, 2.2))
+
+            done_after, total_after = _read_redesigned_daily_set_progress(page)
+            if total_after > 0 and done_after >= total_after:
+                logger.info("Verified Daily Set %d/%d complete!", done_after, total_after)
+                break
+            if total_after > 0 and done_after < total_after:
+                logger.warning(
+                    "Daily Set still %d/%d after attempt %d — %s",
+                    done_after,
+                    total_after,
+                    attempt,
+                    "retrying..." if attempt < 2 else "manual check recommended.",
+                )
+            elif clicked == 0:
+                break
     except Exception as exc:
         logger.debug("Redesigned Daily Set sweep skipped: %s", exc)
-        return 0
+    return total_completed
 
 
 def _sweep_redesigned_earn_offers(page: Page, llm_api_key: str = "") -> int:
     """Click unlocked +N point offer cards directly on the redesigned 2026 /earn page."""
+    total_completed = 0
+    tried_hrefs: set[str] = set()
     try:
         page.goto(REWARDS_EARN_URL, wait_until="domcontentloaded", timeout=30000)
         try:
             page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:
             pass
-        time.sleep(random.uniform(1.0, 2.0))
+        time.sleep(random.uniform(1.2, 2.0))
 
-        return _click_tagged_offer_cards(
-            page,
-            return_url=REWARDS_EARN_URL,
-            group_label="/earn offer",
-            llm_api_key=llm_api_key,
-            attr_name="data-mc-earn",
-            max_cards=12,
-        )
+        # Scroll down once and back up so any lazy-loaded More Activities cards mount
+        try:
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            time.sleep(1.0)
+            page.evaluate("window.scrollTo(0, 0)")
+            time.sleep(0.8)
+        except Exception:
+            pass
+
+        for _pass in range(2):
+            clicked, pass_hrefs = _click_tagged_offer_cards(
+                page,
+                return_url=REWARDS_EARN_URL,
+                group_label="/earn offer",
+                llm_api_key=llm_api_key,
+                attr_name="data-mc-earn",
+                max_cards=25,
+                dwell_min=3.5,
+                dwell_max=5.0,
+                skip_hrefs=tried_hrefs,
+            )
+            total_completed += clicked
+            tried_hrefs.update(pass_hrefs)
+            if clicked == 0:
+                break
+            # Reload /earn once to catch any newly unlocked activities
+            page.goto(REWARDS_EARN_URL, wait_until="domcontentloaded", timeout=25000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                pass
+            time.sleep(random.uniform(1.0, 1.8))
     except Exception as exc:
         logger.debug("Redesigned /earn sweep skipped: %s", exc)
-        return 0
+    return total_completed
 
 
 def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
