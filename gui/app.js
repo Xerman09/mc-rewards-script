@@ -170,9 +170,11 @@ function render() {
             ? "MOBILE-APP"
             : job.mode === "referral-search"
               ? "REF-SEARCH"
-              : job.mode === "sync"
-                ? "SYNC"
-                : "RUN";
+              : job.mode === "welcome-quest"
+                ? "WELCOME-QUEST"
+                : job.mode === "sync"
+                  ? "SYNC"
+                  : "RUN";
     const tgt = (job.account || (job.mode === "finish-caps" ? "INCOMPLETE" : "ALL")).toUpperCase();
     $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
   } else if (login.running) {
@@ -186,6 +188,7 @@ function render() {
   $("#btn-run").disabled = busy;
   $("#btn-daemon").disabled = busy;
   $("#btn-ref-search").disabled = busy;
+  $("#btn-welcome-quest").disabled = busy;
   $("#btn-mobile-app").disabled = busy;
   $("#btn-sync").disabled = busy;
   $("#btn-stop").disabled = !job.running;
@@ -277,11 +280,15 @@ function cardHtml(a, busy) {
   const refRunBtn = !refMet && refTarget > 0
     ? `<button class="btn primary ref-run-btn" data-act="ref-search" ${busy || !a.enabled ? "disabled" : ""} title="Run remaining referral searches in cooldown-safe batches">FINISH REF</button>`
     : "";
+  const welcomeBtn = a.referred_by
+    ? `<button class="btn amber ref-run-btn" data-act="welcome-quest" ${busy || !a.enabled ? "disabled" : ""} title="Finish +1,320 Welcome Quest web tasks (Set a Goal, Earn now, Learn more, Daily Set)">WELCOME</button>`
+    : "";
   const refStrip = a.referred_by
     ? `<div class="ref-strip ${refMet ? "met" : ""}">
          <span>REFERRAL (${esc(a.referred_by)})</span>
          <div class="ref-strip-right">
            <span>${refDone}/${refTarget}</span>
+           ${welcomeBtn}
            ${refRunBtn}
          </div>
        </div>`
@@ -598,6 +605,8 @@ function bind() {
     act(() => api("/api/run", { mode: "finish-caps", account: null, headed: $("#headed-check").checked }), "FINISHING INCOMPLETE CAPS..."));
   $("#btn-ref-search").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "referral-search", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "REFERRAL SEARCH STARTED"));
+  $("#btn-welcome-quest").addEventListener("click", () =>
+    act(() => api("/api/run", { mode: "welcome-quest", account: $("#target-select").value || null, headed: $("#headed-check").checked }), "WELCOME QUEST STARTED"));
   $("#btn-mobile-app").addEventListener("click", () =>
     act(() => api("/api/run", { mode: "mobile-app", account: $("#target-select").value || null }), "MOBILE APP ADB STARTED"));
   $("#btn-sync").addEventListener("click", () =>
@@ -624,6 +633,7 @@ function bind() {
     if (actName === "login") act(() => api("/api/login/start", { name }), `AUTH BROWSER OPENED FOR ${name}`);
     else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `RUN DISPATCHED: ${name}`);
     else if (actName === "ref-search") act(() => api("/api/run", { mode: "referral-search", account: name, headed: $("#headed-check").checked }), `REFERRAL SEARCH STARTED: ${name}`);
+    else if (actName === "welcome-quest") act(() => api("/api/run", { mode: "welcome-quest", account: name, headed: $("#headed-check").checked }), `WELCOME QUEST STARTED: ${name}`);
     else if (actName === "rename") {
       const next = prompt(`Rename profile "${name}" to:`, name);
       if (next === null) return;

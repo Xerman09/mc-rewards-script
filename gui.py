@@ -205,7 +205,7 @@ class ProcessManager:
         return self.login is not None and self.login.poll() is None
 
     def start_job(self, mode: str, account: str | None, headed: bool = False) -> str | None:
-        if mode not in ("run", "daemon", "mobile-app", "referral-search", "sync", "finish-caps"):
+        if mode not in ("run", "daemon", "mobile-app", "referral-search", "sync", "finish-caps", "welcome-quest"):
             return "Invalid mode."
         if self.job_running():
             return "A job is already running. Stop it first."

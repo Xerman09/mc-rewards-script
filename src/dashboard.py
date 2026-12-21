@@ -161,28 +161,152 @@ def _sweep_card_group(
     return completed
 
 
+WELCOME_QUEST_URL = "https://rewards.bing.com/earn/quest/WW_pcparent_redesign_newuser_onboarding_offer_punchcard"
+
+
 def _try_set_rewards_goal(page: Page) -> bool:
-    """Click 'Set as goal' on the Redeem page (prefers Puregold if visible) to complete Welcome Quest."""
+    """Set a Rewards goal on /redeem (prefers Puregold SKU, else first available SKU)."""
     try:
         try:
             page.wait_for_load_state("networkidle", timeout=6000)
         except Exception:
             pass
-        time.sleep(1.5)
-        for sel in (
-            "button:has-text('Set as goal')",
-            "a:has-text('Set as goal')",
-            "button:has-text('Set goal')",
-        ):
-            btn = page.locator(sel).first
-            if btn.count() > 0 and btn.is_visible(timeout=1500):
-                logger.info("Clicking '%s' to complete 'Set a Rewards goal' task...", sel)
-                btn.click(timeout=5000)
-                time.sleep(2.5)
-                return True
+        time.sleep(1.2)
+
+        def _click_set_goal_btn() -> bool:
+            for sel in (
+                "button:has-text('Set as goal')",
+                "a:has-text('Set as goal')",
+                "button:has-text('Set goal')",
+            ):
+                btn = page.locator(sel).first
+                if btn.count() > 0 and btn.is_visible(timeout=1500):
+                    logger.info("Clicking '%s' to complete 'Set a Rewards goal' task...", sel)
+                    btn.click(timeout=5000)
+                    time.sleep(2.5)
+                    return True
+            return False
+
+        if _click_set_goal_btn():
+            return True
+
+        # On /redeem landing page, open Puregold (or the first /redeem/sku/ card) to reach 'Set as goal'
+        sku = page.locator("a[href*='/redeem/sku/']:has-text('Puregold')").first
+        if sku.count() == 0:
+            sku = page.locator("a[href*='/redeem/sku/']").first
+        if sku.count() > 0:
+            href = sku.get_attribute("href") or ""
+            logger.info("Opening reward card (%s) to set goal...", href[:60])
+            sku.scroll_into_view_if_needed(timeout=3000)
+            sku.click(timeout=5000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=6000)
+            except Exception:
+                pass
+            time.sleep(1.5)
+            return _click_set_goal_btn()
     except Exception as exc:
         logger.debug("Set-goal helper skipped: %s", exc)
     return False
+
+
+def _read_welcome_quest_progress(page: Page) -> str:
+    """Return e.g. '5/7 tasks' from the Welcome Quest page, or '' if not present."""
+    try:
+        body = page.inner_text("body")
+        m = re.search(r"\b(\d+\s*/\s*\d+\s+tasks)\b", body, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def run_welcome_quest(page: Page, llm_api_key: str = "") -> dict[str, object]:
+    """Run all web-completable steps of the +1,320 'Get started with Rewards' Welcome Quest."""
+    logger.info("Checking Welcome Quest (+1,320 pts): %s", WELCOME_QUEST_URL)
+    page.goto(WELCOME_QUEST_URL, wait_until="domcontentloaded", timeout=25000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=6000)
+    except Exception:
+        pass
+    time.sleep(1.2)
+
+    body_lower = (page.inner_text("body") or "").lower()
+    if "get started with rewards" not in body_lower:
+        logger.info("This account does not have the new-user '+1,320' Welcome Quest (existing Rewards member).")
+        return {"has_quest": False, "before": "", "after": "", "actions": 0}
+
+    before = _read_welcome_quest_progress(page)
+    logger.info("Welcome Quest status before: %s", before or "unknown")
+
+    actions = 0
+    # 1. Click all actionable CTAs directly on the Welcome Quest page
+    cta_labels = ["Set a Goal", "Earn now", "Learn more", "Search now"]
+    for label in cta_labels:
+        btn = page.locator(f"a:has-text('{label}'), button:has-text('{label}')").first
+        if btn.count() == 0 or not btn.is_visible(timeout=800):
+            continue
+        logger.info("Welcome Quest -> clicking '%s'...", label)
+        pages_before = list(page.context.pages)
+        child = None
+        try:
+            btn.scroll_into_view_if_needed(timeout=3000)
+            try:
+                with page.context.expect_page(timeout=4500) as child_info:
+                    btn.click(timeout=5000)
+                child = child_info.value
+            except Exception:
+                new_pages = [p for p in page.context.pages if p not in pages_before]
+                child = new_pages[-1] if new_pages else None
+
+            if child is not None:
+                if label.lower() == "set a goal":
+                    _try_set_rewards_goal(child)
+                else:
+                    solve_activity(child, llm_api_key=llm_api_key)
+                time.sleep(random.uniform(2.0, 3.2))
+                try:
+                    child.close()
+                except Exception:
+                    pass
+            else:
+                if label.lower() == "set a goal":
+                    _try_set_rewards_goal(page)
+                time.sleep(random.uniform(2.0, 3.0))
+                if WELCOME_QUEST_URL not in (page.url or ""):
+                    page.goto(WELCOME_QUEST_URL, wait_until="domcontentloaded", timeout=20000)
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=4000)
+                    except Exception:
+                        pass
+                    time.sleep(0.8)
+            actions += 1
+        except Exception as exc:
+            logger.debug("Welcome Quest CTA '%s' skipped: %s", label, exc)
+
+    # 2. Also sweep /dashboard (Daily Set + +5 onboarding sections + Ready to claim)
+    page.goto(REWARDS_HOME_URL, wait_until="domcontentloaded", timeout=25000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=6000)
+    except Exception:
+        pass
+    time.sleep(1.0)
+    actions += _claim_ready_points(page)
+    actions += _sweep_redesigned_daily_set(page, llm_api_key=llm_api_key)
+    actions += _sweep_dashboard_plus_sections(page)
+    actions += _claim_ready_points(page)
+
+    # 3. Re-read Welcome Quest progress
+    page.goto(WELCOME_QUEST_URL, wait_until="domcontentloaded", timeout=25000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=6000)
+    except Exception:
+        pass
+    time.sleep(1.0)
+    after = _read_welcome_quest_progress(page)
+    logger.info("Welcome Quest status after: %s (was %s)", after or "unknown", before or "unknown")
+    return {"has_quest": True, "before": before, "after": after, "actions": actions}
 
 
 def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:

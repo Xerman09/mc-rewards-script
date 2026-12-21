@@ -21,7 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.browser import get_or_create_page, open_browser_context, run_login_flow
-from src.dashboard import DashboardSweepResult, sweep_dashboard
+from src.dashboard import DashboardSweepResult, run_welcome_quest, sweep_dashboard
 from src.mobile_app import run_mobile_app_tasks
 from src.searcher import run_search_batch
 from src.tracker import RewardsStatus, fetch_rewards_status, log_goal_progress
@@ -529,6 +529,71 @@ def sync_accounts_status(
     return 1 if any_unauthenticated else 0
 
 
+def run_welcome_quest_accounts(
+    config: dict[str, Any],
+    accounts: list[AccountProfile],
+    *,
+    headless_override: bool | None = None,
+    referred_only: bool = False,
+) -> int:
+    """Complete all web steps of the +1,320 Welcome Quest on selected (or referred) accounts."""
+    headless = bool(config.get("headless", True)) if headless_override is None else headless_override
+    targets = [a for a in accounts if a.referred_by] if referred_only else list(accounts)
+    if not targets:
+        logger.warning("No referred accounts found to run Welcome Quest on.")
+        return 0
+
+    logger.info(
+        "Running Welcome Quest (+1,320) automation for %d account(s): %s",
+        len(targets),
+        ", ".join(a.name for a in targets),
+    )
+    any_unauth = False
+    for idx, account in enumerate(targets, start=1):
+        logger.info("=== Welcome Quest [%d/%d]: %s ===", idx, len(targets), account.name)
+        try:
+            with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as ctx:
+                page = get_or_create_page(ctx)
+                before_status = fetch_rewards_status(page)
+                if not before_status.is_authenticated:
+                    logger.error("[%s] Not signed in. Run --account %s --login first.", account.name, account.name)
+                    write_account_status(account, {"authenticated": False})
+                    any_unauth = True
+                    continue
+
+                wq = run_welcome_quest(page, llm_api_key=account.llm_api_key)
+                if wq.get("has_quest") and before_status.remaining_search_points > 0:
+                    # Ensure at least 1 Bing search is done today for 'Search 1 time' / 'Search for 7 days'
+                    done_s = run_search_batch(
+                        page,
+                        batch_size=1,
+                        organic_click_chance=0.0,
+                        min_delay_sec=2,
+                        max_delay_sec=4,
+                        mode_label=f"{account.name}/WelcomeSearch",
+                        used_queries_path=account.used_queries_path,
+                    )
+                    record_daily_searches(account, done_s)
+
+                after_status = fetch_rewards_status(page)
+                summary = log_goal_progress(
+                    after_status,
+                    goal_name=account.goal_name,
+                    goal_points=account.goal_points,
+                    history_path=account.goal_history_path,
+                    account_name=account.name,
+                )
+                summary["authenticated"] = True
+                summary["referral_searches_done"] = get_daily_searches_done(account)
+                summary["referral_searches_target"] = account.referral_daily_searches if account.referred_by else 0
+                write_account_status(account, summary)
+        except Exception as exc:
+            logger.warning("[%s] Welcome Quest run error: %s", account.name, exc)
+
+    logger.info("Welcome Quest pass finished for %d account(s).", len(targets))
+    return 1 if any_unauth else 0
+
+
 def run_daemon(
     config: dict[str, Any],
     accounts: list[AccountProfile],
@@ -793,6 +858,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh live points, tier, and daily caps for selected account(s) without running tasks or searches.",
     )
     mode_group.add_argument(
+        "--welcome-quest",
+        action="store_true",
+        help="Complete all web steps of the +1,320 Welcome Quest on referred/selected account(s).",
+    )
+    mode_group.add_argument(
         "--list-accounts",
         action="store_true",
         help="List all accounts configured in config.json and their profile directories.",
@@ -950,6 +1020,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.sync:
         return sync_accounts_status(config, target_accounts, headless_override=headless_override)
+
+    if args.welcome_quest:
+        return run_welcome_quest_accounts(
+            config,
+            target_accounts,
+            headless_override=headless_override,
+            referred_only=(args.all and not args.account),
+        )
 
     if args.daemon:
         run_daemon(config, target_accounts, headless_override=headless_override)
