@@ -835,7 +835,7 @@ input:focus {
 }
 
 .acct-actions-row.primary-row {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
 }
 
 .acct-actions-row.util-row {

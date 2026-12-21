@@ -339,6 +339,7 @@ function cardHtml(a, busy) {
     <div class="acct-actions">
       <div class="acct-actions-row primary-row">
         <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
+        <button class="btn ghost sm" data-act="sync" ${busy ? "disabled" : ""} title="Refresh live points, tier, and daily caps for this account only">SYNC</button>
         <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
       </div>
       <div class="acct-actions-row util-row">
@@ -632,6 +633,7 @@ function bind() {
     const actName = btn.dataset.act;
     if (actName === "login") act(() => api("/api/login/start", { name }), `AUTH BROWSER OPENED FOR ${name}`);
     else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `RUN DISPATCHED: ${name}`);
+    else if (actName === "sync") act(() => api("/api/run", { mode: "sync", account: name, headed: $("#headed-check").checked }), `SYNCING POINTS: ${name}`);
     else if (actName === "ref-search") act(() => api("/api/run", { mode: "referral-search", account: name, headed: $("#headed-check").checked }), `REFERRAL SEARCH STARTED: ${name}`);
     else if (actName === "welcome-quest") act(() => api("/api/run", { mode: "welcome-quest", account: name, headed: $("#headed-check").checked }), `WELCOME QUEST STARTED: ${name}`);
     else if (actName === "rename") {
