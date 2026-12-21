@@ -49,6 +49,8 @@ function renderValuation() {
   const ptsToNext = pts - (lastTotalPts % pts);
 
   $("#custom-coupon-row").classList.toggle("hidden", $("#coupon-preset").value !== "custom");
+  $("#stat-points-php").textContent = fmtPhp(totalPhp);
+  $("#stat-today-php").textContent = `+${fmtPhp(todayPhp)}`;
   $("#val-total-php").textContent = fmtPhp(totalPhp);
   $("#val-total-pts").textContent = `${fmt(lastTotalPts)} PTS`;
   $("#val-today-php").textContent = `+${fmtPhp(todayPhp)}`;
