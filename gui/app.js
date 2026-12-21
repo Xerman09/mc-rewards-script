@@ -11,6 +11,7 @@ let lastTotalPts = 0;
 let lastTodayPts = 0;
 
 const COUPON_PRESETS = {
+  puregold_1000: { label: "Puregold ₱1,000", php: 1000, pts: 23930 },
   puregold_500: { label: "Puregold ₱500", php: 500, pts: 11965 },
   puregold_100: { label: "Puregold ₱100", php: 100, pts: 2400 },
   sm_500: { label: "SM Gift Pass ₱500", php: 500, pts: 11965 },
