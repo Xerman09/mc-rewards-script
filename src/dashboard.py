@@ -178,6 +178,9 @@ def _try_set_rewards_goal(page: Page) -> bool:
                 "button:has-text('Set as goal')",
                 "a:has-text('Set as goal')",
                 "button:has-text('Set goal')",
+                "button[aria-label*='goal' i]",
+                "a[aria-label*='goal' i]",
+                "[title*='goal' i]",
             ):
                 btn = page.locator(sel).first
                 if btn.count() > 0 and btn.is_visible(timeout=1500):
@@ -242,7 +245,7 @@ def run_welcome_quest(page: Page, llm_api_key: str = "") -> dict[str, object]:
 
     actions = 0
     # 1. Click all actionable CTAs directly on the Welcome Quest page
-    cta_labels = ["Set a Goal", "Earn now", "Learn more", "Search now"]
+    cta_labels = ["Set a Goal", "Earn now", "Learn more", "Explore now", "Search now"]
     for label in cta_labels:
         btn = page.locator(f"a:has-text('{label}'), button:has-text('{label}')").first
         if btn.count() == 0 or not btn.is_visible(timeout=800):
