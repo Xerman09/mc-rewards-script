@@ -232,10 +232,19 @@
       <div class="panel roster-panel">
         <div class="panel-header roster-head">
           <span class="panel-title">ACCOUNT ROSTER</span>
-          <form id="add-form" class="add-form">
-            <input id="add-name" type="text" placeholder="profile_id (e.g. acc2)" maxlength="80" autocomplete="off" />
-            <button class="btn primary sm" type="submit" id="btn-add">+ ADD PROFILE</button>
-          </form>
+          <div class="roster-tools">
+            <select id="roster-sort" class="sort-select" aria-label="Sort accounts" title="Sort account cards">
+              <option value="newest">SORT: NEWEST → OLDEST</option>
+              <option value="oldest" selected>SORT: OLDEST → NEWEST</option>
+              <option value="highest">SORT: HIGHEST → LOWEST</option>
+              <option value="lowest">SORT: LOWEST → HIGHEST</option>
+              <option value="today_desc">SORT: TODAY HIGHEST</option>
+            </select>
+            <form id="add-form" class="add-form">
+              <input id="add-name" type="text" placeholder="profile_id (e.g. acc2)" maxlength="80" autocomplete="off" />
+              <button class="btn primary sm" type="submit" id="btn-add">+ ADD PROFILE</button>
+            </form>
+          </div>
         </div>
         <div id="accounts" class="roster-grid"></div>
         <div id="empty" class="empty-state hidden">
@@ -279,6 +288,12 @@
           <span class="line-count" id="history-days-count">0 DAYS</span>
         </div>
         <div class="history-tools">
+          <select id="history-sort" class="sort-select" aria-label="Sort history rows" title="Sort daily history">
+            <option value="newest" selected>SORT: NEWEST → OLDEST</option>
+            <option value="oldest">SORT: OLDEST → NEWEST</option>
+            <option value="highest">SORT: HIGHEST → LOWEST</option>
+            <option value="lowest">SORT: LOWEST → HIGHEST</option>
+          </select>
           <select id="history-filter" aria-label="Filter history by account">
             <option value="">ALL ACCOUNTS</option>
           </select>

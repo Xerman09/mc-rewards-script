@@ -658,7 +658,32 @@ input:focus {
 
 /* ── Account Roster ──────────────────────────────────────────────── */
 .roster-panel { flex-shrink: 0; }
-.roster-head { flex-wrap: wrap; }
+.roster-head { flex-wrap: wrap; gap: 8px; }
+
+.roster-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sort-select {
+  padding: 5px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+}
+
+.sort-select:hover,
+.sort-select:focus {
+  border-color: var(--border-hi);
+  color: var(--text);
+}
 
 .add-form {
   display: flex;

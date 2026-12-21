@@ -98,6 +98,42 @@ function saveValuationPrefs() {
   } catch (_) { /* ignore */ }
 }
 
+function getSortedAccounts(accounts) {
+  const mode = $("#roster-sort") ? $("#roster-sort").value : "oldest";
+  const list = accounts.map((a, idx) => ({ a, idx }));
+  const ptsOf = (a) => (a.status && a.status.status ? Number(a.status.status.total_points) || 0 : -1);
+  const todayOf = (a) => (a.status && a.status.status ? Number(a.status.status.points_earned_today) || 0 : -1);
+
+  if (mode === "newest") {
+    list.sort((x, y) => y.idx - x.idx);
+  } else if (mode === "highest") {
+    list.sort((x, y) => ptsOf(y.a) - ptsOf(x.a) || todayOf(y.a) - todayOf(x.a) || x.idx - y.idx);
+  } else if (mode === "lowest") {
+    list.sort((x, y) => ptsOf(x.a) - ptsOf(y.a) || todayOf(x.a) - todayOf(y.a) || x.idx - y.idx);
+  } else if (mode === "today_desc") {
+    list.sort((x, y) => todayOf(y.a) - todayOf(x.a) || ptsOf(y.a) - ptsOf(x.a) || x.idx - y.idx);
+  }
+  return list.map((x) => x.a);
+}
+
+function renderRoster(accounts, busy) {
+  $("#empty").classList.toggle("hidden", accounts.length > 0);
+  $("#accounts").innerHTML = getSortedAccounts(accounts).map((a) => cardHtml(a, busy)).join("");
+}
+
+function loadSortPrefs() {
+  try {
+    const r = localStorage.getItem("atech_roster_sort");
+    if (r && $("#roster-sort") && $("#roster-sort").querySelector(`option[value="${r}"]`)) {
+      $("#roster-sort").value = r;
+    }
+    const h = localStorage.getItem("atech_history_sort");
+    if (h && $("#history-sort") && $("#history-sort").querySelector(`option[value="${h}"]`)) {
+      $("#history-sort").value = h;
+    }
+  } catch (_) { /* ignore */ }
+}
+
 // ---------------------------------------------------------------- helpers
 async function api(path, body) {
   const res = await fetch(path, {
@@ -230,8 +266,7 @@ function render() {
   renderHistory();
 
   // roster cards
-  $("#empty").classList.toggle("hidden", accounts.length > 0);
-  $("#accounts").innerHTML = accounts.map((a) => cardHtml(a, busy)).join("");
+  renderRoster(accounts, busy);
 }
 
 function syncSelect(sel, names, allLabel) {
@@ -358,10 +393,21 @@ function cardHtml(a, busy) {
 // ---------------------------------------------------------------- history
 function getFilteredHistoryRows() {
   const acct = $("#history-filter") ? $("#history-filter").value : "";
-  if (acct) {
-    return { acct, rows: (historyData.by_account && historyData.by_account[acct]) || [] };
+  const raw = acct
+    ? (historyData.by_account && historyData.by_account[acct]) || []
+    : historyData.days || [];
+  const mode = $("#history-sort") ? $("#history-sort").value : "newest";
+  const rows = raw.slice();
+  if (mode === "oldest") {
+    rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  } else if (mode === "highest") {
+    rows.sort((a, b) => (Number(b.earned) || 0) - (Number(a.earned) || 0) || String(b.date).localeCompare(String(a.date)));
+  } else if (mode === "lowest") {
+    rows.sort((a, b) => (Number(a.earned) || 0) - (Number(b.earned) || 0) || String(b.date).localeCompare(String(a.date)));
+  } else {
+    rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
-  return { acct: "", rows: historyData.days || [] };
+  return { acct, rows };
 }
 
 function renderHistory() {
@@ -391,17 +437,21 @@ function renderHistory() {
   let totalGathered = 0;
   let best = rows[0];
   let maxEarned = 1;
+  let minDate = rows[0].date;
+  let maxDate = rows[0].date;
   rows.forEach((r) => {
     const e = Number(r.earned) || 0;
     totalGathered += e;
     if (e > (Number(best.earned) || 0)) best = r;
     if (e > maxEarned) maxEarned = e;
+    if (r.date < minDate) minDate = r.date;
+    if (r.date > maxDate) maxDate = r.date;
   });
   const avg = totalGathered / rows.length;
 
   $("#hist-days").textContent = String(rows.length);
   $("#hist-range").textContent =
-    rows.length > 1 ? `${rows[rows.length - 1].date} → ${rows[0].date}` : rows[0].date;
+    rows.length > 1 ? `${minDate} → ${maxDate}` : minDate;
   $("#hist-total").textContent = `+${fmt(totalGathered)}`;
   $("#hist-total-php").textContent = fmtPhp(totalGathered * ratePerPt);
   $("#hist-avg").textContent = fmt(Math.round(avg));
@@ -719,6 +769,15 @@ function bind() {
   $("#custom-pts").addEventListener("input", onValChange);
   $("#sim-pts").addEventListener("input", renderValuation);
 
+  $("#roster-sort").addEventListener("change", () => {
+    try { localStorage.setItem("atech_roster_sort", $("#roster-sort").value); } catch (_) { /* ignore */ }
+    if (state) renderRoster(state.accounts || [], !!(state.job.running || state.login.running));
+  });
+  $("#history-sort").addEventListener("change", () => {
+    try { localStorage.setItem("atech_history_sort", $("#history-sort").value); } catch (_) { /* ignore */ }
+    renderHistory();
+  });
+
   $("#history-filter").addEventListener("change", () => {
     expandedHistoryDates.clear();
     renderHistory();
@@ -735,6 +794,7 @@ function bind() {
 }
 
 loadValuationPrefs();
+loadSortPrefs();
 bind();
 setView(location.hash === "#history" ? "history" : "ops");
 refresh();
