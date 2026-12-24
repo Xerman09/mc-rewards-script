@@ -9,6 +9,8 @@ let logCounter = 0;
 let levelFilter = "";
 let lastTotalPts = 0;
 let lastTodayPts = 0;
+let refreshInFlight = false;
+let logEventSource = null;
 
 const COUPON_PRESETS = {
   puregold_1000: { label: "Puregold ₱1,000", php: 1000, pts: 23930 },
@@ -135,15 +137,22 @@ function loadSortPrefs() {
 }
 
 // ---------------------------------------------------------------- helpers
-async function api(path, body) {
-  const res = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.ok === false) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
+async function api(path, body, timeoutMs = 8000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) throw new Error(data.error || `Request failed (${res.status})`);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function toast(msg, kind = "ok") {
@@ -528,6 +537,8 @@ function exportHistoryCsv() {
 
 // ---------------------------------------------------------------- data
 async function refresh() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
   try {
     const [st, hist] = await Promise.all([api("/api/state"), api("/api/history").catch(() => historyData)]);
     state = st;
@@ -536,6 +547,8 @@ async function refresh() {
   } catch (e) {
     $("#status-pill").className = "cmd-status";
     $("#status-text").textContent = "SYS: OFFLINE";
+  } finally {
+    refreshInFlight = false;
   }
 }
 
@@ -597,12 +610,29 @@ function appendLog(line) {
 }
 
 function connectLogs() {
+  if (logEventSource) {
+    try { logEventSource.close(); } catch (_) { /* ignore */ }
+  }
   const es = new EventSource("/api/logs");
+  logEventSource = es;
   es.onmessage = (ev) => {
     try { appendLog(JSON.parse(ev.data).line); } catch (_) { /* ignore */ }
   };
   es.onerror = () => { /* auto-reconnects via Last-Event-ID */ };
 }
+
+window.addEventListener("beforeunload", () => {
+  if (logEventSource) {
+    try { logEventSource.close(); } catch (_) { /* ignore */ }
+    logEventSource = null;
+  }
+});
+window.addEventListener("pagehide", () => {
+  if (logEventSource) {
+    try { logEventSource.close(); } catch (_) { /* ignore */ }
+    logEventSource = null;
+  }
+});
 
 // ---------------------------------------------------------------- settings
 function openSettings() {
@@ -803,8 +833,7 @@ loadValuationPrefs();
 loadSortPrefs();
 bind();
 setView(location.hash === "#history" ? "history" : "ops");
-refresh();
-connectLogs();
 updateClock();
+refresh().finally(() => connectLogs());
 setInterval(refresh, 3000);
 setInterval(updateClock, 1000);

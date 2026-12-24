@@ -77,11 +77,14 @@ _config_lock = threading.Lock()
 
 
 def read_config() -> dict[str, Any]:
-    try:
-        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    for attempt in range(3):
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            if attempt < 2:
+                time.sleep(0.05)
+    return {}
 
 
 def write_config(config: dict[str, Any]) -> None:
@@ -680,7 +683,7 @@ class Handler(BaseHTTPRequestHandler):
                     idle = 0.0
                 else:
                     idle += 0.4
-                    if idle >= 15:
+                    if idle >= 5:
                         self.wfile.write(b": ping\n\n")
                         self.wfile.flush()
                         idle = 0.0
