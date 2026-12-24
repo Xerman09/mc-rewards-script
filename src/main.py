@@ -42,8 +42,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bluestacks_close_after_run": False,
     "goal_name": "PHP 500 Puregold Gift Card",
     "goal_points": 11965,
-    "batch_size_desktop": 4,
-    "batch_size_mobile": 4,
+    "batch_size_desktop": 5,
+    "batch_size_mobile": 5,
     "referral_daily_searches": 20,
     "cooldown_minutes": 20,
     "cooldown_jitter_minutes": 5,
@@ -421,6 +421,41 @@ def execute_single_cycle(
     with open_browser_context(profile_dir=account.profile_dir, headless=headless, mobile=False) as check_context:
         check_page = get_or_create_page(check_context)
         after_status = fetch_rewards_status(check_page)
+
+        # If searches are crediting (not throttled) and only 1-2 searches remain to hit the daily cap,
+        # top them up immediately so a single missed/uncredited query doesn't leave the account at 27/30.
+        if (
+            after_status.is_authenticated
+            and after_status.remaining_search_points > 0
+            and after_status.searches_remaining_total <= 2
+            and after_status.total_search_earned > before_status.total_search_earned
+            and (after_status.mobile_search_max == 0 or after_status.remaining_desktop_points > 0)
+        ):
+            topup_count = (
+                after_status.searches_remaining_desktop
+                if after_status.mobile_search_max > 0
+                else after_status.searches_remaining_total
+            )
+            if 0 < topup_count <= 2:
+                logger.info(
+                    "[%s] Only %d search(es) left (%d/%d pts) and searches are crediting — running top-up...",
+                    account.name,
+                    topup_count,
+                    after_status.total_search_earned,
+                    after_status.total_search_max,
+                )
+                done_topup = run_search_batch(
+                    check_page,
+                    batch_size=topup_count,
+                    organic_click_chance=organic_chance,
+                    min_delay_sec=min_delay,
+                    max_delay_sec=max_delay,
+                    mode_label=f"{account.name}/TopUp",
+                    used_queries_path=account.used_queries_path,
+                )
+                record_daily_searches(account, done_topup)
+                after_status = fetch_rewards_status(check_page)
+
         summary = log_goal_progress(
             after_status,
             goal_name=account.goal_name,

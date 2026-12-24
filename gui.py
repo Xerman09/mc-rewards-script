@@ -354,6 +354,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/accounts/rename": self._rename_account,
             "/api/accounts/remove": self._remove_account,
             "/api/accounts/toggle": self._toggle_account,
+            "/api/accounts/mobile": self._toggle_mobile,
             "/api/accounts/goal": self._update_goal,
             "/api/accounts/referral": self._update_referral,
             "/api/settings": self._save_settings,
@@ -384,6 +385,7 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "name": name,
                     "enabled": bool(acc.get("enabled", True)),
+                    "on_mobile": bool(acc.get("on_mobile", False)),
                     "goal_name": acc.get("goal_name", config.get("goal_name", "")),
                     "goal_points": int(acc.get("goal_points", config.get("goal_points", 11965))),
                     "referred_by": str(acc.get("referred_by", "") or "").strip(),
@@ -538,6 +540,19 @@ class Handler(BaseHTTPRequestHandler):
                     acc["enabled"] = not bool(acc.get("enabled", True))
                     write_config(config)
                     return self._json({"ok": True, "enabled": acc["enabled"]})
+        self._error("Account not found.", 404)
+
+    def _toggle_mobile(self, body: dict[str, Any]) -> None:
+        name = str(body.get("name", "")).strip()
+        with _config_lock:
+            config = read_config()
+            for acc in get_accounts(config):
+                if str(acc.get("name", "")).lower() == name.lower():
+                    acc["on_mobile"] = not bool(acc.get("on_mobile", False))
+                    write_config(config)
+                    state_txt = "added on mobile phone" if acc["on_mobile"] else "removed from mobile phone"
+                    manager.add_log(f"[GUI] Marked '{name}' as {state_txt}.")
+                    return self._json({"ok": True, "on_mobile": acc["on_mobile"]})
         self._error("Account not found.", 404)
 
     def _update_goal(self, body: dict[str, Any]) -> None:

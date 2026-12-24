@@ -309,6 +309,7 @@ function cardHtml(a, busy) {
         : `<span class="tag warn" title="Daily search cap not met yet (${s.remaining_search_points} pts left)">${s.remaining_search_points} LEFT</span>`
       : "";
   const refTag = a.referred_by ? `<span class="tag ref" title="Referred by ${esc(a.referred_by)}">REF → ${esc(a.referred_by)}</span>` : "";
+  const mobileTag = a.on_mobile ? `<span class="tag mobile" title="Added to Bing Mobile App on phone">PHONE ✓</span>` : "";
   const disTag = a.enabled ? "" : `<span class="tag">MUTED</span>`;
 
   const refDone = Number(a.referral_searches_today) || 0;
@@ -350,7 +351,7 @@ function cardHtml(a, busy) {
         <span class="led ${ledClass}"></span>
         <span class="acct-name" title="${name}">${name}</span>
       </div>
-      <div class="tag-row">${authTag}${tierTag}${capTag}${refTag}${disTag}</div>
+      <div class="tag-row">${authTag}${tierTag}${capTag}${mobileTag}${refTag}${disTag}</div>
     </div>
 
     ${refStrip}
@@ -382,6 +383,7 @@ function cardHtml(a, busy) {
       <div class="acct-actions-row util-row">
         <button class="btn ghost sm" data-act="rename" ${busy ? "disabled" : ""}>RENAME</button>
         <button class="btn ghost sm" data-act="ref" ${busy ? "disabled" : ""} title="Tag as referred by another account">REF</button>
+        <button class="btn ${a.on_mobile ? "success" : "ghost"} sm" data-act="mobile" title="${a.on_mobile ? "Already added on mobile phone (click to unmark)" : "Mark as added on mobile phone"}">${a.on_mobile ? "PHONE ✓" : "PHONE"}</button>
         <button class="btn ghost sm" data-act="toggle" ${busy ? "disabled" : ""}>${a.enabled ? "MUTE" : "ON"}</button>
         <button class="btn ghost sm" data-act="goal">GOAL</button>
         <button class="btn ghost sm danger-ghost" data-act="remove" ${busy ? "disabled" : ""} title="Remove profile from config">DEL</button>
@@ -696,6 +698,10 @@ function bind() {
       act(() => api("/api/accounts/rename", { old_name: name, new_name: trimmed }), `RENAMED '${name}' -> '${trimmed}'`);
     } else if (actName === "ref") {
       openRefModal(name);
+    } else if (actName === "mobile") {
+      const acc = state.accounts.find((a) => a.name === name);
+      const next = !(acc && acc.on_mobile);
+      act(() => api("/api/accounts/mobile", { name }), next ? `MARKED '${name}' ON PHONE` : `UNMARKED '${name}' ON PHONE`);
     } else if (actName === "toggle") act(() => api("/api/accounts/toggle", { name }));
     else if (actName === "remove") {
       if (confirm(`Remove "${name}" from config.json?\n(Browser profile folder on disk will be kept.)`))

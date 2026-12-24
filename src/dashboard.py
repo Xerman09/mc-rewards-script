@@ -295,6 +295,7 @@ def run_welcome_quest(page: Page, llm_api_key: str = "") -> dict[str, object]:
     except Exception:
         pass
     time.sleep(1.0)
+    _dismiss_dashboard_modals(page)
     actions += _claim_ready_points(page)
     actions += _sweep_redesigned_daily_set(page, llm_api_key=llm_api_key)
     actions += _sweep_dashboard_plus_sections(page)
@@ -443,10 +444,52 @@ def _count_incomplete_cards(page: Page) -> int:
     return remaining
 
 
+def _dismiss_dashboard_modals(page: Page) -> int:
+    """Dismiss any celebratory/announcement modal dialogs (e.g. 'Nice work ... Close') that make the page inert."""
+    dismissed = 0
+    try:
+        for _ in range(4):
+            dialog = page.locator("[role='dialog'], [aria-modal='true']").first
+            if dialog.count() == 0 or not dialog.is_visible(timeout=800):
+                break
+            dialog_text = " ".join((dialog.inner_text(timeout=800) or "").split())
+            clicked = False
+            for sel in (
+                "button:has-text('Claim points')",
+                "button:has-text('Claim all')",
+                "button:has-text('Close')",
+                "button:has-text('Got it')",
+                "button:has-text('Done')",
+                "button:has-text('OK')",
+                "button:has-text('Continue')",
+                "button:has-text('Dismiss')",
+                "button[aria-label*='close' i]",
+            ):
+                btn = dialog.locator(sel).first
+                if btn.count() > 0 and btn.is_visible(timeout=600):
+                    logger.info("Dismissing dashboard modal (%s) via '%s'...", dialog_text[:60], sel)
+                    btn.click(timeout=4000)
+                    time.sleep(random.uniform(0.9, 1.5))
+                    dismissed += 1
+                    clicked = True
+                    break
+            if not clicked:
+                page.keyboard.press("Escape")
+                time.sleep(0.8)
+                if dialog.count() == 0 or not dialog.is_visible(timeout=500):
+                    dismissed += 1
+                else:
+                    break
+    except Exception as exc:
+        logger.debug("Modal dismissal check skipped: %s", exc)
+    return dismissed
+
+
 def _claim_ready_points(page: Page) -> int:
     """Open 'Ready to claim' on /dashboard and click 'Claim points' inside the modal."""
     claimed = 0
     try:
+        _dismiss_dashboard_modals(page)
         ready_btn = page.locator("button:has-text('Ready to claim')").first
         if ready_btn.count() == 0 or not ready_btn.is_visible(timeout=1500):
             return 0
@@ -469,11 +512,7 @@ def _claim_ready_points(page: Page) -> int:
             time.sleep(random.uniform(2.5, 4.0))
             claimed += 1
 
-        try:
-            page.keyboard.press("Escape")
-            time.sleep(0.6)
-        except Exception:
-            pass
+        _dismiss_dashboard_modals(page)
     except Exception as exc:
         logger.debug("Ready-to-claim check skipped: %s", exc)
     return claimed
@@ -708,6 +747,7 @@ def _sweep_redesigned_daily_set(page: Page, llm_api_key: str = "") -> int:
     total_completed = 0
     try:
         for attempt in range(1, 3):
+            _dismiss_dashboard_modals(page)
             done, total = _read_redesigned_daily_set_progress(page)
             if total > 0 and done >= total:
                 logger.info("Daily Set already %d/%d complete!", done, total)
@@ -754,6 +794,7 @@ def _sweep_redesigned_daily_set(page: Page, llm_api_key: str = "") -> int:
             except Exception:
                 pass
             time.sleep(random.uniform(1.5, 2.2))
+            _dismiss_dashboard_modals(page)
 
             done_after, total_after = _read_redesigned_daily_set_progress(page)
             if total_after > 0 and done_after >= total_after:
@@ -835,7 +876,8 @@ def sweep_dashboard(page: Page, llm_api_key: str = "") -> DashboardSweepResult:
 
     result = DashboardSweepResult()
 
-    # 0. Claim any 'Ready to claim' points on /dashboard
+    # 0. Dismiss any blocking popup modal (e.g. 'Nice work' quest completion) & claim pending points
+    _dismiss_dashboard_modals(page)
     result.level_up_completed += _claim_ready_points(page)
 
     # 1. Redesigned 2026 Daily Set (+10 x 3) FIRST before expanding other sections
