@@ -149,6 +149,8 @@ class ProcessManager:
         self.log_seq = 0
         self.job: subprocess.Popen | None = None
         self.job_info: dict[str, Any] = {}
+        self.mobile_job: subprocess.Popen | None = None
+        self.mobile_job_info: dict[str, Any] = {}
         self.login: subprocess.Popen | None = None
         self.login_account: str | None = None
 
@@ -204,16 +206,26 @@ class ProcessManager:
     def job_running(self) -> bool:
         return self.job is not None and self.job.poll() is None
 
+    def mobile_job_running(self) -> bool:
+        return self.mobile_job is not None and self.mobile_job.poll() is None
+
     def login_running(self) -> bool:
         return self.login is not None and self.login.poll() is None
 
     def start_job(self, mode: str, account: str | None, headed: bool = False) -> str | None:
         if mode not in ("run", "daemon", "mobile-app", "referral-search", "sync", "finish-caps", "welcome-quest"):
             return "Invalid mode."
-        if self.job_running():
-            return "A job is already running. Stop it first."
-        if self.login_running():
-            return "Finish the current sign-in first."
+
+        is_mobile = mode == "mobile-app"
+        if is_mobile:
+            if self.mobile_job_running():
+                return "Mobile App job is already running. Stop it first."
+        else:
+            if self.job_running():
+                return "A web job is already running. Stop it first."
+            if self.login_running():
+                return "Finish the current sign-in first."
+
         if mode == "finish-caps":
             args = ["--daemon", "--all", "--only-incomplete"]
             target = "incomplete-cap accounts"
@@ -221,12 +233,17 @@ class ProcessManager:
             args = [f"--{mode}"]
             args += ["--account", account] if account else ["--all"]
             target = account or "all accounts"
-        if headed and mode != "mobile-app":
+        if headed and not is_mobile:
             args.append("--headed")
         self.add_log(f"[GUI] Starting {mode.upper()} for {target}...")
         proc = self._spawn(args)
-        self.job = proc
-        self.job_info = {"mode": mode, "account": account, "started_at": time.time(), "pid": proc.pid}
+        info = {"mode": mode, "account": account, "started_at": time.time(), "pid": proc.pid}
+        if is_mobile:
+            self.mobile_job = proc
+            self.mobile_job_info = info
+        else:
+            self.job = proc
+            self.job_info = info
 
         def on_exit(code: int) -> None:
             self.add_log(f"[GUI] {mode.upper()} finished (exit code {code}).")
@@ -234,10 +251,13 @@ class ProcessManager:
         threading.Thread(target=self._pump, args=(proc, on_exit), daemon=True).start()
         return None
 
-    def stop_job(self) -> None:
-        if self.job_running() and self.job is not None:
-            self.add_log("[GUI] Stopping job...")
+    def stop_job(self, target: str = "all") -> None:
+        if target in ("all", "web") and self.job_running() and self.job is not None:
+            self.add_log("[GUI] Stopping web job...")
             self._kill_tree(self.job)
+        if target in ("all", "mobile") and self.mobile_job_running() and self.mobile_job is not None:
+            self.add_log("[GUI] Stopping mobile app job...")
+            self._kill_tree(self.mobile_job)
 
     # ---- login ---------------------------------------------------------- #
     def signal_path(self, account: str) -> Path:
@@ -274,14 +294,16 @@ class ProcessManager:
             self._kill_tree(self.login)
 
     def shutdown(self) -> None:
-        for proc in (self.job, self.login):
+        for proc in (self.job, self.mobile_job, self.login):
             if proc is not None:
                 self._kill_tree(proc)
 
     def state(self) -> dict[str, Any]:
         running = self.job_running()
+        mob_running = self.mobile_job_running()
         return {
             "job": {"running": running, **(self.job_info if running else {})},
+            "mobile_job": {"running": mob_running, **(self.mobile_job_info if mob_running else {})},
             "login": {"running": self.login_running(), "account": self.login_account},
         }
 
@@ -633,8 +655,8 @@ class Handler(BaseHTTPRequestHandler):
         err = manager.start_job(str(body.get("mode", "run")), account, bool(body.get("headed")))
         return self._error(err, 409) if err else self._json({"ok": True})
 
-    def _stop_job(self, _body: dict[str, Any]) -> None:
-        manager.stop_job()
+    def _stop_job(self, body: dict[str, Any]) -> None:
+        manager.stop_job(str(body.get("target", "all")))
         self._json({"ok": True})
 
     def _login_start(self, body: dict[str, Any]) -> None:

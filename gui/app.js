@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
-let state = { accounts: [], settings: {}, job: {}, login: {} };
+let state = { accounts: [], settings: {}, job: {}, mobile_job: {}, login: {} };
 let historyData = { days: [], by_account: {} };
 let expandedHistoryDates = new Set();
 let toastTimer = null;
@@ -191,9 +191,16 @@ function updateClock() {
   const str = now.toLocaleTimeString("en-GB", { timeZone: "Asia/Manila", hour12: false });
   $("#clock").textContent = `${str} PHT`;
 
-  if (state.job && state.job.running && state.job.started_at) {
+  const webRunning = !!(state.job && state.job.running && state.job.started_at);
+  const mobRunning = !!(state.mobile_job && state.mobile_job.running && state.mobile_job.started_at);
+  if (webRunning && mobRunning) {
+    $("#status-meta").textContent = `[WEB ${fmtElapsed(state.job.started_at)} · MOB ${fmtElapsed(state.mobile_job.started_at)}]`;
+  } else if (webRunning) {
     const pid = state.job.pid ? `PID ${state.job.pid} · ` : "";
     $("#status-meta").textContent = `[${pid}${fmtElapsed(state.job.started_at)}]`;
+  } else if (mobRunning) {
+    const pid = state.mobile_job.pid ? `PID ${state.mobile_job.pid} · ` : "";
+    $("#status-meta").textContent = `[${pid}${fmtElapsed(state.mobile_job.started_at)}]`;
   } else {
     $("#status-meta").textContent = "";
   }
@@ -202,11 +209,14 @@ function updateClock() {
 // ---------------------------------------------------------------- render
 function render() {
   const { accounts, job, login } = state;
+  const mobileJob = state.mobile_job || {};
   const busy = job.running || login.running;
+  const mobileRunning = !!mobileJob.running;
+  const anyJobRunning = job.running || mobileRunning;
 
   // status strip
   const pill = $("#status-pill");
-  pill.className = "cmd-status" + (job.running ? " running" : login.running ? " login" : "");
+  pill.className = "cmd-status" + (anyJobRunning ? " running" : login.running ? " login" : "");
   if (job.running) {
     const mode =
       job.mode === "daemon"
@@ -223,7 +233,12 @@ function render() {
                   ? "SYNC"
                   : "RUN";
     const tgt = (job.account || (job.mode === "finish-caps" ? "INCOMPLETE" : "ALL")).toUpperCase();
-    $("#status-text").textContent = `SYS: ${mode} // ${tgt}`;
+    $("#status-text").textContent = mobileRunning
+      ? `SYS: ${mode} // ${tgt} + MOBILE-APP`
+      : `SYS: ${mode} // ${tgt}`;
+  } else if (mobileRunning) {
+    const mtgt = (mobileJob.account || "ALL").toUpperCase();
+    $("#status-text").textContent = `SYS: MOBILE-APP // ${mtgt}`;
   } else if (login.running) {
     $("#status-text").textContent = `SYS: AUTH // ${(login.account || "").toUpperCase()}`;
   } else {
@@ -231,14 +246,14 @@ function render() {
   }
   updateClock();
 
-  // controls
+  // controls (mobile-app runs independently via ADB alongside web jobs)
   $("#btn-run").disabled = busy;
   $("#btn-daemon").disabled = busy;
   $("#btn-ref-search").disabled = busy;
   $("#btn-welcome-quest").disabled = busy;
-  $("#btn-mobile-app").disabled = busy;
+  $("#btn-mobile-app").disabled = mobileRunning;
   $("#btn-sync").disabled = busy;
-  $("#btn-stop").disabled = !job.running;
+  $("#btn-stop").disabled = !anyJobRunning;
 
   // selects
   syncSelect($("#target-select"), accounts.map((a) => a.name), "ALL ENABLED");
