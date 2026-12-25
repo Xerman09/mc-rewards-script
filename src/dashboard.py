@@ -331,15 +331,16 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
             try:
                 tab.goto(full_url, wait_until="domcontentloaded", timeout=18000)
                 try:
-                    tab.wait_for_load_state("networkidle", timeout=4000)
+                    tab.wait_for_load_state("networkidle", timeout=6000)
                 except Exception:
                     pass
-                time.sleep(random.uniform(0.6, 1.0))
+                time.sleep(random.uniform(1.2, 1.8))
+                _dismiss_dashboard_modals(tab)
 
                 # Tag 2026 Quest task links (Bing search/RewardsDO links or Explore/Activate CTAs)
                 # plus legacy punch card CTAs, excluding header/footer chrome links.
-                tasks = tab.evaluate(
-                    r"""() => {
+                # Retry up to 3 times because React quest cards can mount slightly after networkidle.
+                task_scan_js = r"""() => {
                         const out = [];
                         const seen = new Set();
                         let idx = 0;
@@ -369,7 +370,13 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
                         }
                         return out;
                     }"""
-                )
+                tasks: list[dict[str, str]] = []
+                for scan_try in range(3):
+                    tasks = tab.evaluate(task_scan_js)
+                    if tasks:
+                        break
+                    if scan_try < 2:
+                        time.sleep(1.5)
 
                 for item in tasks[:6]:
                     label = item["text"]
@@ -406,10 +413,10 @@ def _sweep_punch_cards(page: Page, llm_api_key: str = "") -> int:
                             if full_url not in (tab.url or ""):
                                 tab.goto(full_url, wait_until="domcontentloaded", timeout=18000)
                                 try:
-                                    tab.wait_for_load_state("networkidle", timeout=4000)
+                                    tab.wait_for_load_state("networkidle", timeout=6000)
                                 except Exception:
                                     pass
-                                time.sleep(0.8)
+                                time.sleep(1.5)
                         completed += 1
                     except Exception as exc:
                         logger.debug("Quest task '%s' skipped: %s", label, exc)
