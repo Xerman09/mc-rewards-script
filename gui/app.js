@@ -106,7 +106,18 @@ function getSortedAccounts(accounts) {
   const ptsOf = (a) => (a.status && a.status.status ? Number(a.status.status.total_points) || 0 : -1);
   const todayOf = (a) => (a.status && a.status.status ? Number(a.status.status.points_earned_today) || 0 : -1);
 
-  if (mode === "newest") {
+  const isCapMet = (a) => {
+    const s = a.status && a.status.status;
+    return !!(s && s.total_search_max > 0 && s.remaining_search_points <= 0);
+  };
+  const remOf = (a) => {
+    const s = a.status && a.status.status;
+    return s && s.total_search_max > 0 ? Number(s.remaining_search_points) || 0 : 9999;
+  };
+
+  if (mode === "incomplete_first") {
+    list.sort((x, y) => Number(isCapMet(x.a)) - Number(isCapMet(y.a)) || remOf(y.a) - remOf(x.a) || x.idx - y.idx);
+  } else if (mode === "newest") {
     list.sort((x, y) => y.idx - x.idx);
   } else if (mode === "highest") {
     list.sort((x, y) => ptsOf(y.a) - ptsOf(x.a) || todayOf(y.a) - todayOf(x.a) || x.idx - y.idx);
