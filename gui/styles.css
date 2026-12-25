@@ -715,6 +715,7 @@ input:focus {
 .acct-card:hover { border-color: var(--border-hi); }
 .acct-card.disabled { opacity: 0.5; }
 .acct-card.active-run { border-color: rgba(16, 185, 129, 0.6); }
+.acct-card.active-auth { border-color: rgba(245, 158, 11, 0.7); }
 
 .acct-top {
   display: flex;
@@ -890,6 +891,10 @@ input:focus {
 
 .acct-actions-row.primary-row {
   grid-template-columns: 1fr 1fr 1fr;
+}
+
+.acct-actions-row.auth-confirm-row {
+  grid-template-columns: 2fr 1fr;
 }
 
 .acct-actions-row.util-row {

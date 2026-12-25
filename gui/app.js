@@ -368,8 +368,19 @@ function cardHtml(a, busy) {
   const isLoggingIn = state.login.running && state.login.account === a.name;
   const isRunningThis = state.job.running && (state.job.account === a.name || (!state.job.account && a.enabled));
 
+  const primaryRowHtml = isLoggingIn
+    ? `<div class="acct-actions-row auth-confirm-row">
+        <button class="btn success sm" data-act="login-done" title="Confirm you finished signing in to save session">CONFIRM SIGNED IN</button>
+        <button class="btn ghost sm" data-act="login-cancel" title="Cancel sign-in and close browser">CANCEL</button>
+      </div>`
+    : `<div class="acct-actions-row primary-row">
+        <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
+        <button class="btn ghost sm" data-act="sync" ${busy ? "disabled" : ""} title="Refresh live points, tier, and daily caps for this account only">SYNC</button>
+        <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${a.has_profile ? "RE-AUTH" : "AUTH"}</button>
+      </div>`;
+
   return `
-  <article class="acct-card ${a.enabled ? "" : "disabled"} ${isRunningThis ? "active-run" : ""}" data-name="${name}">
+  <article class="acct-card ${a.enabled ? "" : "disabled"} ${isRunningThis ? "active-run" : ""} ${isLoggingIn ? "active-auth" : ""}" data-name="${name}">
     <div class="acct-top">
       <div class="acct-id">
         <span class="led ${ledClass}"></span>
@@ -399,11 +410,7 @@ function cardHtml(a, busy) {
     </div>
 
     <div class="acct-actions">
-      <div class="acct-actions-row primary-row">
-        <button class="btn primary sm" data-act="run" ${busy || !a.enabled ? "disabled" : ""}>RUN</button>
-        <button class="btn ghost sm" data-act="sync" ${busy ? "disabled" : ""} title="Refresh live points, tier, and daily caps for this account only">SYNC</button>
-        <button class="btn ${a.has_profile ? "ghost" : "primary"} sm" data-act="login" ${busy ? "disabled" : ""}>${isLoggingIn ? "AUTH..." : a.has_profile ? "RE-AUTH" : "AUTH"}</button>
-      </div>
+      ${primaryRowHtml}
       <div class="acct-actions-row util-row">
         <button class="btn ghost sm" data-act="rename" ${busy ? "disabled" : ""}>RENAME</button>
         <button class="btn ghost sm" data-act="ref" ${busy ? "disabled" : ""} title="Tag as referred by another account">REF</button>
@@ -731,6 +738,8 @@ function bind() {
     const name = btn.closest(".acct-card").dataset.name;
     const actName = btn.dataset.act;
     if (actName === "login") act(() => api("/api/login/start", { name }), `AUTH BROWSER OPENED FOR ${name}`);
+    else if (actName === "login-done") act(() => api("/api/login/done", {}), "SAVING AUTH SESSION...");
+    else if (actName === "login-cancel") act(() => api("/api/login/cancel", {}), "AUTH CANCELLED");
     else if (actName === "run") act(() => api("/api/run", { mode: "run", account: name, headed: $("#headed-check").checked }), `RUN DISPATCHED: ${name}`);
     else if (actName === "sync") act(() => api("/api/run", { mode: "sync", account: name, headed: $("#headed-check").checked }), `SYNCING POINTS: ${name}`);
     else if (actName === "ref-search") act(() => api("/api/run", { mode: "referral-search", account: name, headed: $("#headed-check").checked }), `REFERRAL SEARCH STARTED: ${name}`);
